@@ -1,0 +1,7 @@
+# 내려받은 도구(WireMock jar)
+.tools/
+# task 상태(beads). 컴퓨터마다 따로 둔다
+.beads/
+.beads.gate.lock
+.DS_Store
+.claude/settings.local.json
