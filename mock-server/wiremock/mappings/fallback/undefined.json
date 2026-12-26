@@ -1,0 +1,10 @@
+{
+  "name": "fallback-undefined",
+  "priority": 1000,
+  "request": { "method": "ANY", "urlPattern": "/.*" },
+  "response": {
+    "status": 404,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": { "code": "UNDEFINED_ERROR", "message": "목 매핑 없음" }
+  }
+}
