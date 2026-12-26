@@ -1,17 +1,24 @@
 """task 진행 관리. scenarios/<요청>.md 가 내용의 정본이고, beads 는 순서와 상태만 가진다.
 
 사용: scripts/task.sh <명령>
-  status                                      진행 중인 요청과 다음 할 일
-  sync   <요청>                               scenarios/<요청>.md 의 T 와 의존을 beads 에 반영
-  start  <요청> T<n>                          시작. 앞 task 가 안 닫혔거나 다른 task 가 진행 중이면 거부
-  result <요청> T<n> <ios|android> <pass|fail|blocked> [--evidence <파일>] [--note <내용>]
-                                              판정 기록. pass 는 --evidence, 나머지는 --note 필수
-  close  <요청> T<n>                          완료. 두 OS 가 모두 pass 가 아니면 거부
-  hold   <요청> T<n> <질문>                   사용자 결정 대기로 막음
-  unhold <요청> T<n> <결정>                   결정을 기록하고 풂
-  reopen <요청> T<n> <이유>                   닫힌 task 를 다시 열고 판정을 초기화. 진행 중이던 task 는 멈춤
-  drop   <요청> T<n> <이유>                   문서에서 지운 task 를 제외 처리
-  finish <요청>                               모든 task 가 닫힌 요청을 마침
+  status                          진행 중인 요청과 다음 할 일
+  next                            새 task 에 쓸 번호. 번호는 모든 요청을 통틀어 하나뿐이다
+  sync   <요청>                   scenarios/<요청>.md 의 T 와 의존을 beads 에 반영
+  brief  T<n>                     워커 지시서만 만들어 본다(시작하지 않음)
+  start  T<n> [--observe]         시작하고 두 OS 워커에게 지시서를 보낸다.
+                                  앞 task 가 안 닫혔거나 다른 task 가 진행 중이면 거부
+                                  --observe: 리더가 관찰만 하는 task. 워커를 띄우지 않는다
+  restart T<n> <ios|android>      시작에 실패했거나 죽은 워커를 다시 띄운다
+  result T<n> <ios|android> <pass|fail|blocked> [--evidence <파일>] [--note <내용>]
+                                  판정 기록. pass 는 --evidence, 나머지는 --note 필수
+                                  fail 이면 그 OS 워커에게 자동으로 전달한다
+  resend T<n> <ios|android>       마지막 fail 내용을 워커에게 다시 전달
+  close  T<n>                     완료. 두 OS 가 모두 pass 가 아니면 거부
+  hold   T<n> <질문>              사용자 결정 대기로 막음
+  unhold T<n> <결정>              결정을 기록하고 풂
+  reopen T<n> <이유>              닫힌 task 를 다시 열고 판정을 초기화. 진행 중이던 task 는 멈춤
+  drop   T<n> <이유>              문서에서 지운 task 를 제외 처리
+  finish <요청>                   모든 task 가 닫힌 요청을 마침
 
 <요청>은 scenarios/ 아래 파일 이름에서 .md 를 뺀 것이다.
 """
@@ -24,9 +31,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_id  # noqa: E402
+import config  # noqa: E402
+
+ROOT = config.ROOT
 BEADS = ROOT / ".beads"
-OSES = ("ios", "android")
+WORK = ROOT / ".work"
+OSES = config.OSES
+OS_NAMES = {"ios": "iOS", "android": "Android"}
 RESULTS = ("pass", "fail", "blocked")
 
 
@@ -102,44 +115,75 @@ def set_result(issue, os_name, value, *extra):
     bd(*args, "--add-label", "%s:%s" % (os_name, value))
 
 
-def find(req, t):
+def req_of(issue):
+    return issue["external_ref"][len("scenarios/"):].rsplit(".md", 1)[0]
+
+
+def is_task(issue):
+    return re.fullmatch(r"scenarios/.+\.md#T\d+", issue.get("external_ref", "")) is not None
+
+
+def find(t):
     issues = load()
     for i in issues:
-        if i.get("external_ref") == ref(req, t):
+        if is_task(i) and tname(i) == t:
             return issues, i
-    fail("%s %s 가 없습니다. scripts/task.sh sync %s 를 먼저 실행하세요." % (req, t, req))
+    fail("%s 가 등록되지 않았습니다. 문서에 적은 뒤 scripts/task.sh sync <요청> 을 실행하세요." % t)
+
+
+def epic_of(issues, req):
+    return next((i for i in issues if i.get("external_ref") == ref(req)), None)
+
+
+def read_doc(req):
+    """문서를 (앞부분, [(번호, 제목, 블록)]) 으로 나눈다."""
+    text = (ROOT / ref(req)).read_text(encoding="utf-8")
+    parts = re.split(r"^(?=### T\d+\.)", text, flags=re.M)
+    blocks = []
+    for part in parts[1:]:
+        m = re.match(r"### T(\d+)\.[ \t]*(.*)", part)
+        # 다음 큰 제목(#, ##)부터는 이 task 의 내용이 아니다
+        body = re.split(r"^#{1,2} ", part, flags=re.M)[0].strip()
+        blocks.append((int(m.group(1)), m.group(2).strip(), body))
+    return parts[0].strip(), blocks
+
+
+def all_docs():
+    return {p.stem: read_doc(p.stem) for p in sorted((ROOT / "scenarios").glob("*.md"))}
 
 
 def parse(req):
-    """T 블록을 읽어 {번호: (제목, [의존 번호])} 로 돌려준다."""
-    path = ROOT / ref(req)
-    if not path.is_file():
+    """T 블록을 읽어 (제목, {번호: (제목, [의존 번호])}) 로 돌려준다."""
+    if not (ROOT / ref(req)).is_file():
         fail("%s 가 없습니다. defining-user-tasks 스킬로 먼저 작성하세요." % ref(req))
-    text = path.read_text(encoding="utf-8")
-    tasks, errors = {}, []
-    for block in re.split(r"^### ", text, flags=re.M)[1:]:
-        m = re.match(r"T(\d+)\.\s*(.+)", block)
-        if not m:
-            continue
-        n, title = int(m.group(1)), m.group(2).strip()
-        dep = re.search(r"^- 의존:[ \t]*(.*)$", block, re.M)
-        value = dep.group(1).strip() if dep else ""
-        if n in tasks:
-            errors.append("T%d 가 두 번 나옵니다" % n)
-        if value.startswith("없음"):
+    docs, errors, owner, graph = all_docs(), [], {}, {}
+    tasks = {}
+    for name, (_, blocks) in docs.items():
+        for n, title, body in blocks:
+            if n in owner:
+                if req in (name, owner[n]):
+                    errors.append("T%d 가 %s.md 와 %s.md 에 겹칩니다. 번호는 모든 요청에서 하나뿐이어야 합니다. "
+                                  "새 번호는 scripts/task.sh next 로 받으세요" % (n, owner[n], name))
+                continue
+            owner[n] = name
+            dep = re.search(r"^- 의존:[ \t]*(.*)$", body, re.M)
+            value = dep.group(1).strip() if dep else ""
             deps = []
-        elif re.fullmatch(r"T\d+(\s*,\s*T\d+)*", value):
-            deps = sorted({int(x) for x in re.findall(r"\d+", value)})
-        else:
-            deps = []
-            errors.append("T%d 의 의존을 읽을 수 없습니다('%s'). '없음' 또는 'T1, T2' 로 적으세요" % (n, value))
-        tasks[n] = (title, deps)
+            if re.fullmatch(r"T\d+(\s*,\s*T\d+)*", value):
+                deps = sorted({int(x) for x in re.findall(r"\d+", value)})
+            elif not value.startswith("없음") and name == req:
+                errors.append("T%d 의 의존을 읽을 수 없습니다('%s'). '없음' 또는 'T1, T2' 로 적으세요" % (n, value))
+            graph[n] = deps
+            if name == req:
+                if not title:
+                    errors.append("T%d 의 제목이 비었습니다" % n)
+                tasks[n] = (title, deps)
     if not tasks:
         errors.append("'### T<n>. 제목' 형식의 task 가 없습니다")
     for n, (_, deps) in tasks.items():
-        errors += ["T%d 가 없는 T%d 에 의존합니다" % (n, d) for d in deps if d not in tasks]
+        errors += ["T%d 가 없는 T%d 에 의존합니다" % (n, d) for d in deps if d not in owner]
     if not errors:
-        left = {n: set(d) for n, (_, d) in tasks.items()}
+        left = {n: set(d) for n, d in graph.items()}
         while left:
             free = [n for n, d in left.items() if not d & left.keys()]
             if not free:
@@ -149,8 +193,171 @@ def parse(req):
                 del left[n]
     if errors:
         fail("%s:\n  - %s" % (ref(req), "\n  - ".join(errors)))
-    heading = re.search(r"^# (.+)$", text, re.M)
+    heading = re.search(r"^# (.+)$", docs[req][0], re.M)
     return (heading.group(1).strip() if heading else req), tasks
+
+
+def cmd_next(a):
+    used = [n for _, blocks in all_docs().values() for n, _, _ in blocks]
+    if initialized() and shutil.which("bd"):  # 문서에서 지운 번호도 다시 쓰지 않는다
+        used += [tnum(i) for i in load() if is_task(i)]
+    print("T%d" % (max(used, default=0) + 1))
+
+
+# ---- 워커(Orca) ----
+
+def orca(*args):
+    if not shutil.which("orca"):
+        fail("Orca CLI 가 없습니다. Orca 앱을 설치하고 CLI 를 켜세요(scripts/init.sh 로 확인).")
+    p = subprocess.run(["orca", "orchestration", *args, "--json"], cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    try:
+        data = json.loads(p.stdout)
+    except ValueError:
+        data = {}
+    return p.returncode == 0 and data.get("ok", False), data, (p.stdout + p.stderr).strip()
+
+
+def note(issue, text):
+    bd("update", issue["id"], "--append-notes", " ".join(text.split()))
+
+
+def workers(issue):
+    """기록에서 지금 유효한 워커를 읽는다. {os: dispatch id}. 다시 열거나 멈추면 무효가 된다."""
+    out = {}
+    for line in issue.get("notes", "").splitlines():
+        if line.startswith(("[다시 엶]", "[멈춤]", "[결정 대기]")):
+            out = {}
+        m = re.match(r"\[워커 (ios|android)\] (\S+)", line)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def worktree(epic, os_name):
+    found = re.findall(r"^\[worktree %s\] (.+)$" % os_name, epic.get("notes", ""), re.M)
+    return found[-1] if found else None
+
+
+def tell(issue, os_name, subject, body):
+    d = workers(issue).get(os_name)
+    if not d:
+        return True
+    ok, _, raw = orca("send", "--to", "dispatch:" + d, "--subject", subject, "--body", body)
+    if not ok:
+        print("[task] 경고: %s 워커(%s)에게 전달하지 못했습니다: %s" % (OS_NAMES[os_name], d, raw[:500]))
+    return ok
+
+
+def write_briefs(cfg, issue):
+    req, t = req_of(issue), tname(issue)
+    intro, blocks = read_doc(req)
+    body = next((b for n, _, b in blocks if n == tnum(issue)), None)
+    if body is None:
+        fail("%s 에 %s 가 없습니다." % (ref(req), t))
+    others = "\n".join("- T%d. %s%s" % (n, title, " ← 지금 구현할 task" if "T%d" % n == t else "")
+                       for n, title, _ in blocks)
+    names = dict.fromkeys(re.findall(r"specs/[^\s`),]+\.md", body + "\n" + intro))
+    specs = [str(ROOT / x) for x in names if (ROOT / x).is_file()]
+    WORK.mkdir(exist_ok=True)
+    out = {}
+    for o in OSES:
+        values = {"OS_NAME": OS_NAMES[o], "T": t, "TITLE": issue["title"], "TASK": body,
+                  "CONTEXT": intro + "\n\n### 이 요청의 task 목록\n\n" + others,
+                  "SPECS": ", ".join(specs) or "없음(위 내용이 전부다)",
+                  "BASE_BRANCH": cfg[o]["base_branch"], "PORT": str(cfg[o]["port"]),
+                  "MOCK": '"%s"' % (ROOT / "mock-server" / "mock.sh")}
+
+        def fill(text):
+            return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], text)
+        values["OS_RULES"] = fill((ROOT / "agents" / (o + ".md")).read_text(encoding="utf-8")).strip()
+        path = WORK / ("%s-%s.md" % (t, o))
+        path.write_text(fill((ROOT / "agents" / "worker.md").read_text(encoding="utf-8")), encoding="utf-8")
+        out[o] = path
+    return out
+
+
+def launch(cfg, issue, epic, os_name, *source):
+    """워커 하나를 띄우고 기록한다. 같은 요청의 다음 task 는 같은 worktree 에서 새 워커로 이어 간다."""
+    c, req, t = cfg[os_name], req_of(issue), tname(issue)
+    place = worktree(epic, os_name)
+    if place:
+        where = ["--worktree", "id:" + place]
+    else:
+        where = ["--worktree", "new-top-level", "--repo", "path:%s" % c["repo"],
+                 "--name", "%s-%s" % (req, os_name), "--base-branch", c["base_branch"]]
+    ok, data, raw = orca("worker-start", *source, "--agent", cfg["worker_agent"], *where)
+    m = re.search(r"\bctx_[0-9A-Za-z]+", json.dumps(data) if data else raw)
+    if m:
+        note(issue, "[워커 %s] %s" % (os_name, m.group(0)))
+        _, shown, _ = orca("worker-show", "--dispatch", m.group(0))
+        tree = ((shown.get("result") or {}).get("worker") or {}).get("worktreeId")
+        if tree and not place:
+            note(epic, "[worktree %s] %s" % (os_name, tree))
+    if ok and m:
+        print("[task] %s 워커 시작: %s" % (OS_NAMES[os_name], m.group(0)))
+        return True
+    print("[task] %s 워커를 시작하지 못했습니다.\n%s" % (OS_NAMES[os_name], raw[:1500]))
+    print("[task] 원인을 확인한 뒤 scripts/task.sh %s 를 실행하세요."
+          % ("restart %s %s" % (t, os_name) if m else "start " + t))
+    return False
+
+
+def need_config():
+    try:
+        return config.load()
+    except config.ConfigError as e:
+        fail(str(e))
+
+
+def fill_app_ids(cfg, epic):
+    """프로젝트가 나중에 만들어지는 경우를 위해, 비어 있는 앱 ID 를 워커 worktree 와 앱 저장소에서 찾는다."""
+    trees = {o: [Path(t.split("::", 1)[1])] for o in OSES for t in [worktree(epic, o)] if t and "::" in t}
+    for o, state, text in app_id.fill(cfg, trees):
+        if state == "ok":
+            print("[task] %s 앱 ID 를 찾아 저장했습니다: %s" % (OS_NAMES[o], text))
+        elif state == "need":
+            print("[task] %s 앱 ID: %s" % (OS_NAMES[o], text))
+
+
+def cmd_brief(a):
+    _, i = find(a.t)
+    for path in write_briefs(need_config(), i).values():
+        print(path)
+
+
+def cmd_restart(a):
+    issues, i = find(a.t)
+    old = workers(i).get(a.os)
+    if i["status"] != "in_progress" or not old:
+        fail("%s 에 다시 띄울 %s 워커가 없습니다. start 를 쓰세요." % (a.t, OS_NAMES[a.os]))
+    ok, shown, raw = orca("worker-show", "--dispatch", old)
+    task_id = ((shown.get("result") or {}).get("dispatch") or {}).get("taskId")
+    if not ok or not task_id:
+        fail("이전 워커를 확인할 수 없습니다: " + raw[:500])
+    if not launch(need_config(), i, epic_of(issues, req_of(i)), a.os, "--task", task_id, "--retry-of", old):
+        sys.exit(1)
+
+
+def cmd_resend(a):
+    _, i = find(a.t)
+    if i["status"] != "in_progress" or not workers(i).get(a.os):
+        fail("%s 에 전달할 %s 워커가 없습니다." % (a.t, OS_NAMES[a.os]))
+    if not send_fail(i, a.os):
+        sys.exit(1)
+
+
+def send_fail(issue, os_name):
+    found = re.findall(r"^\[%s fail\] (.+)$" % os_name, issue.get("notes", ""), re.M)
+    if not found:
+        fail("전달할 fail 기록이 없습니다.")
+    expected = ""
+    for n, _, body in read_doc(req_of(issue))[1]:
+        if n == tnum(issue):
+            m = re.search(r"^- 기대 결과:.*(?:\n(?!- ).*)*", body, re.M)
+            expected = m.group(0) if m else body
+    return tell(issue, os_name, "%s 판정 실패" % tname(issue),
+                "%s\n- 실제로 본 것: %s\n\n차이를 고치고 같은 형식으로 다시 보고한다." % (expected, found[-1]))
 
 
 def cmd_sync(a):
@@ -158,13 +365,22 @@ def cmd_sync(a):
     if not initialized():
         init_db()
     issues = load()
-    epic = next((i for i in issues if i.get("external_ref") == ref(a.req)), None)
+    others = {tnum(i): i for i in issues if is_task(i) and req_of(i) != a.req}
+    for n in tasks:
+        if n in others:
+            fail("T%d 는 %s 요청에서 이미 쓴 번호입니다. 새 번호는 scripts/task.sh next 로 받으세요."
+                 % (n, req_of(others[n])))
+    for n, (_, deps) in tasks.items():
+        for d in deps:
+            if d not in tasks and d not in others:
+                fail("T%d 가 의존하는 T%d 가 아직 등록되지 않았습니다. 그 요청을 먼저 sync 하세요." % (n, d))
+    epic = epic_of(issues, a.req)
     epic_id = epic["id"] if epic else bd(
         "create", title, "-t", "epic", "--external-ref", ref(a.req), "--silent").strip()
     if epic and epic["status"] == "closed":
         bd("reopen", epic_id)
     known = {tnum(i): i for i in tasks_of(issues, a.req)}
-    ids = {n: i["id"] for n, i in known.items()}
+    ids = {n: i["id"] for n, i in list(others.items()) + list(known.items())}
     created = 0
     for n in sorted(tasks):
         name = "T%d %s" % (n, tasks[n][0])
@@ -192,100 +408,134 @@ def cmd_sync(a):
 
 
 def cmd_start(a):
-    issues, i = find(a.req, a.t)
-    if i["status"] == "in_progress":
-        print("[task] %s 는 이미 진행 중입니다 (%s)." % (a.t, results_text(i)))
-        return
+    issues, i = find(a.t)
     if i["status"] == "closed":
         fail("%s 는 이미 닫혔습니다. 다시 하려면 reopen 을 쓰세요." % a.t)
     if i["status"] == "blocked":
         fail("%s 는 사용자 결정 대기입니다. 결정을 받은 뒤 unhold 하세요." % a.t)
-    if i["id"] not in ready_ids():
-        by_id = {x["id"]: x for x in issues}
-        waits = ["%s(%s)" % (tname(by_id[d]), results_text(by_id[d]))
-                 for d in blockers(i) if by_id[d]["status"] != "closed"]
-        fail("%s 를 시작할 수 없습니다. 먼저 닫아야 할 task: %s" % (a.t, ", ".join(waits) or "bd blocked 로 확인"))
-    active = [x for x in tasks_of(issues, a.req) if x["status"] == "in_progress"]
-    if active:
-        fail("%s 가 진행 중입니다. 두 OS 는 task 하나씩 함께 나아갑니다." % tname(active[0]))
+    if i["status"] != "in_progress":
+        if i["id"] not in ready_ids():
+            by_id = {x["id"]: x for x in issues}
+            waits = ["%s(%s)" % (tname(by_id[d]), results_text(by_id[d]))
+                     for d in blockers(i) if by_id[d]["status"] != "closed"]
+            fail("%s 를 시작할 수 없습니다. 먼저 닫아야 할 task: %s"
+                 % (a.t, ", ".join(waits) or "bd blocked 로 확인"))
+        active = [x for x in issues if is_task(x) and x["status"] == "in_progress"]
+        if active:
+            fail("%s 가 진행 중입니다. 두 OS 는 task 하나씩 함께 나아갑니다." % tname(active[0]))
+    if a.observe:
+        bd("update", i["id"], "--status", "in_progress")
+        print("[task] %s 관찰 시작: %s\n[task] 리더가 두 OS 에서 직접 실행해 result 로 기록하세요." % (a.t, i["title"]))
+        return
+    # 상태를 바꾸기 전에 설정과 지시서를 먼저 확인한다
+    cfg = need_config()
+    fill_app_ids(cfg, epic_of(issues, req_of(i)))
+    briefs = write_briefs(cfg, i)
+    todo = [o for o in OSES if o not in workers(i)]
+    if not todo:
+        print("[task] %s 는 이미 두 워커에게 지시했습니다 (%s)." % (a.t, results_text(i)))
+        return
+    if not shutil.which("orca"):
+        fail("Orca CLI 가 없습니다. scripts/init.sh 로 확인하세요.")
     bd("update", i["id"], "--status", "in_progress")
-    print("[task] %s 시작: %s\n[task] 두 OS 워커에게 이 task 만 지시하세요. 내용: %s"
-          % (a.t, i["title"], ref(a.req)))
+    print("[task] %s 시작: %s" % (a.t, i["title"]))
+    done = [launch(cfg, i, epic_of(issues, req_of(i)), o, "--spec-file", str(briefs[o]),
+                   "--task-title", "%s %s" % (a.t, OS_NAMES[o])) for o in todo]
+    if not all(done):
+        sys.exit(1)
+    print("[task] 턴을 끝내세요. 워커가 보고하면 Orca 가 깨웁니다.")
 
 
 def cmd_result(a):
-    _, i = find(a.req, a.t)
+    _, i = find(a.t)
     if i["status"] != "in_progress":
         fail("%s 는 진행 중이 아닙니다(%s). start 한 task 만 판정합니다." % (a.t, i["status"]))
-    note = a.note or ""
+    memo = a.note or ""
     if a.result == "pass":
         if not a.evidence:
             fail("pass 는 직접 실행한 결과 파일이 필요합니다: --evidence <보고서나 스크린샷>")
         path = Path(a.evidence).resolve()
         if not path.is_file():
             fail("증거 파일이 없습니다: %s" % a.evidence)
-        note = ("%s 증거: %s" % (note, os.path.relpath(str(path), str(ROOT)))).strip()
-    elif not note:
+        memo = ("%s 증거: %s" % (memo, os.path.relpath(str(path), str(ROOT)))).strip()
+    elif not memo:
         fail("%s 는 무엇을 봤는지 적어야 합니다: --note <내용>" % a.result)
-    set_result(i, a.os, a.result, "--append-notes", "[%s %s] %s" % (a.os, a.result, note))
-    _, i = find(a.req, a.t)
+    set_result(i, a.os, a.result, "--append-notes", "[%s %s] %s" % (a.os, a.result, " ".join(memo.split())))
+    issues, i = find(a.t)
     print("[task] %s: %s" % (a.t, results_text(i)))
+    if config.FILE.is_file():
+        fill_app_ids(need_config(), epic_of(issues, req_of(i)))
     if all(result_of(i, o) == "pass" for o in OSES):
-        print("[task] 두 OS 통과. 다음: scripts/task.sh close %s %s" % (a.req, a.t))
+        print("[task] 두 OS 통과. 다음: scripts/task.sh close %s" % a.t)
+    if a.result == "fail" and workers(i).get(a.os):
+        if not send_fail(i, a.os):
+            sys.exit("[task] 기록은 됐습니다. 원인을 확인한 뒤 scripts/task.sh resend %s %s" % (a.t, a.os))
+        print("[task] %s 워커에게 판정 실패를 전달했습니다." % OS_NAMES[a.os])
 
 
 def cmd_close(a):
-    _, i = find(a.req, a.t)
+    _, i = find(a.t)
     if i["status"] != "in_progress":
         fail("%s 는 진행 중이 아닙니다(%s)." % (a.t, i["status"]))
     if any(result_of(i, o) != "pass" for o in OSES):
         fail("%s 를 닫을 수 없습니다. 두 OS 가 모두 pass 여야 합니다(현재 %s)." % (a.t, results_text(i)))
     bd("close", i["id"], "--reason", "ios pass, android pass")
     print("[task] %s 완료." % a.t)
-    show([a.req])
+    for o, d in workers(i).items():  # 다음 task 는 새 워커가 같은 worktree 에서 이어 간다
+        ok, _, raw = orca("worker-release", "--dispatch", d)
+        if not ok:
+            print("[task] 알림: %s 워커 터미널을 정리하지 못했습니다(%s): %s" % (OS_NAMES[o], d, raw[:300]))
+    show([req_of(i)])
+
+
+def stop_workers(issue, why):
+    for o in workers(issue) if issue["status"] == "in_progress" else ():
+        tell(issue, o, "%s 중단" % tname(issue), "작업을 멈추고 더 고치지 않는다. 이유: %s" % why)
 
 
 def cmd_hold(a):
-    _, i = find(a.req, a.t)
+    _, i = find(a.t)
     if i["status"] == "closed":
         fail("%s 는 이미 닫혔습니다." % a.t)
-    bd("update", i["id"], "--status", "blocked", "--append-notes", "[결정 대기] " + a.text)
+    stop_workers(i, "사용자 결정을 기다린다")
+    bd("update", i["id"], "--status", "blocked", "--append-notes", "[결정 대기] " + " ".join(a.text.split()))
     print("[task] %s 를 사용자 결정 대기로 막았습니다." % a.t)
 
 
 def cmd_unhold(a):
-    _, i = find(a.req, a.t)
+    _, i = find(a.t)
     if i["status"] != "blocked":
         fail("%s 는 결정 대기가 아닙니다(%s)." % (a.t, i["status"]))
-    bd("update", i["id"], "--status", "open", "--append-notes", "[결정] " + a.text)
-    print("[task] %s 를 풀었습니다. 결정을 %s 에도 반영하세요." % (a.t, ref(a.req)))
+    bd("update", i["id"], "--status", "open", "--append-notes", "[결정] " + " ".join(a.text.split()))
+    print("[task] %s 를 풀었습니다. 결정을 %s 에도 반영하세요." % (a.t, ref(req_of(i))))
 
 
 def cmd_reopen(a):
-    issues, i = find(a.req, a.t)
+    issues, i = find(a.t)
     if i["status"] != "closed":
         fail("%s 는 닫혀 있지 않습니다(%s)." % (a.t, i["status"]))
     bd("reopen", i["id"])
-    set_result(i, OSES[0], "pending", "--append-notes", "[다시 엶] " + a.text)
+    set_result(i, OSES[0], "pending", "--append-notes", "[다시 엶] " + " ".join(a.text.split()))
     set_result(i, OSES[1], "pending")
     print("[task] %s 를 다시 열고 판정을 초기화했습니다." % a.t)
     # 진행 중인 task 를 두면 다시 연 task 를 시작할 수 없어 서로 막힌다
-    for x in tasks_of(issues, a.req):
-        if x["status"] == "in_progress":
+    for x in issues:
+        if is_task(x) and x["status"] == "in_progress":
+            stop_workers(x, "%s 를 다시 확인한다" % a.t)
             set_result(x, OSES[0], "pending", "--status", "open",
                        "--append-notes", "[멈춤] %s 를 다시 열어서" % a.t)
             set_result(x, OSES[1], "pending")
             print("[task] 진행 중이던 %s 를 멈추고 판정을 초기화했습니다." % tname(x))
-    after = [tname(x) for x in tasks_of(issues, a.req)
-             if i["id"] in blockers(x) and x["status"] == "closed"]
+    after = [tname(x) for x in issues
+             if is_task(x) and i["id"] in blockers(x) and x["status"] == "closed"]
     if after:
         print("[task] 이 task 에 의존하는, 이미 닫힌 %s 도 영향을 받는지 확인하세요." % ", ".join(after))
 
 
 def cmd_drop(a):
-    _, i = find(a.req, a.t)
-    if tnum(i) in parse(a.req)[1]:
-        fail("%s 는 아직 문서에 있습니다. 사용자가 빼기로 했으면 %s 에서 먼저 지우세요." % (a.t, ref(a.req)))
+    _, i = find(a.t)
+    if any(tnum(i) == n for _, blocks in all_docs().values() for n, _, _ in blocks):
+        fail("%s 는 아직 문서에 있습니다. 사용자가 빼기로 했으면 %s 에서 먼저 지우세요." % (a.t, ref(req_of(i))))
     if i["status"] == "closed":
         fail("%s 는 이미 닫혔습니다." % a.t)
     bd("close", i["id"], "--force", "--reason", "[제외] " + a.text)
@@ -294,7 +544,7 @@ def cmd_drop(a):
 
 def cmd_finish(a):
     issues = load()
-    epic = next((i for i in issues if i.get("external_ref") == ref(a.req)), None)
+    epic = epic_of(issues, a.req)
     if not epic:
         fail("%s 요청이 없습니다." % a.req)
     left = [tname(i) for i in tasks_of(issues, a.req) if i["status"] != "closed"]
@@ -362,24 +612,28 @@ def main():
         c = sub.add_parser(name)
         c.add_argument("req", type=req)
         c.set_defaults(fn=fn)
+    sub.add_parser("next").set_defaults(fn=cmd_next)
     for name, fn, text in (("start", cmd_start, 0), ("close", cmd_close, 0), ("result", cmd_result, 0),
+                           ("brief", cmd_brief, 0), ("restart", cmd_restart, 0), ("resend", cmd_resend, 0),
                            ("hold", cmd_hold, 1), ("unhold", cmd_unhold, 1), ("reopen", cmd_reopen, 1),
                            ("drop", cmd_drop, 1)):
         c = sub.add_parser(name)
-        c.add_argument("req", type=req)
         c.add_argument("t", type=task)
         if text:
             c.add_argument("text")
-        if name == "result":
+        if name == "start":
+            c.add_argument("--observe", action="store_true")
+        if name in ("result", "restart", "resend"):
             c.add_argument("os", choices=OSES)
+        if name == "result":
             c.add_argument("result", choices=RESULTS)
             c.add_argument("--evidence")
             c.add_argument("--note")
         c.set_defaults(fn=fn)
     a = p.parse_args()
-    if not shutil.which("bd"):
+    if a.cmd != "next" and not shutil.which("bd"):
         fail("beads(bd)가 없습니다. scripts/init.sh --install 로 설치하세요.")
-    if a.cmd not in ("status", "sync") and not initialized():
+    if a.cmd not in ("status", "sync", "next") and not initialized():
         fail("등록된 task 가 없습니다. sync 를 먼저 실행하세요.")
     a.fn(a)
 

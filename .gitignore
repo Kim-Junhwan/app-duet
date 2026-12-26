@@ -5,3 +5,8 @@
 .beads.gate.lock
 .DS_Store
 .claude/settings.local.json
+# 앱 저장소 경로 등 개인 설정
+config.local.json
+# 자동 생성한 워커 지시서
+.work/
+__pycache__/

@@ -6,7 +6,7 @@ description: Use when adding or changing a mock server API path, response or sce
 # 목 서버 다루기 (WireMock 단독 jar)
 
 jar 는 고치지 않는다. 동작은 JSON 매핑 파일이나 관리 API(`/__admin`)로 추가한다.
-명령은 저장소 루트에서 실행한다. 포트는 `MOCK_PORT`(기본 28080)다.
+명령은 저장소 루트에서 실행한다. 포트는 `--port`(기본 28080)로 준다.
 
 ## 먼저 고를 것
 
@@ -115,16 +115,17 @@ mock-server/mock.sh reset
 ## 여러 개 띄우기
 
 ```bash
-MOCK_PORT=28081 mock-server/mock.sh up
-MOCK_PORT=28081 mock-server/mock.sh set a-list empty   # 이 서버만 바뀐다
+mock-server/mock.sh --port 28081 up
+mock-server/mock.sh --port 28081 set a-list empty   # 이 서버만 바뀐다
 mock-server/mock.sh down --all
 ```
 
-파일은 함께 읽고, 상태·런타임 매핑·요청 기록은 서버마다 따로다. 명령마다 같은 `MOCK_PORT` 를 준다.
-Android 는 `adb -s <serial> reverse tcp:<앱 포트> tcp:<MOCK_PORT>` 로 연결한다. iOS 시뮬레이터는 호스트 주소를 그대로 쓰므로 앱이 서버 주소를 설정에서 받아야 한다.
+파일은 함께 읽고, 상태·런타임 매핑·요청 기록은 서버마다 따로다. 명령마다 같은 `--port` 를 준다. 명령 앞에 환경 변수를 붙이면 리더 sandbox 예외가 적용되지 않을 수 있다.
+워커는 `config.local.json` 의 `worker_mock_port` 를 쓴다. 리더는 그 포트를 쓰지 않는다.
+Android 는 `adb -s <serial> reverse tcp:<앱 포트> tcp:<목 서버 포트>` 로 연결한다. iOS 시뮬레이터는 호스트 주소를 그대로 쓰므로 앱이 서버 주소를 설정에서 받아야 한다.
 
 ## 규칙
 
 - 다른 실행이 쓰는 서버에는 `reset`, `set`, `down` 을 하지 않는다.
 - 실제 서버 주소, 토큰, 개인정보를 매핑에 넣지 않는다.
-- 워커는 매핑을 고치지 않고 리더에게 요청한다.
+- 워커는 매핑을 고치지 않고 리더에게 `[목 응답 요청]` 을 보낸다. 리더는 매핑을 추가해 `curl` 로 확인하고, 두 OS 워커에게 시나리오 이름을 알린다.

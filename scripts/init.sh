@@ -7,6 +7,8 @@
 #   -y          묻지 않고 설치한다(--install 과 함께).
 #
 # 자동 설치하지 않는 것(Xcode, Android SDK, Orca, Homebrew)은 방법만 안내한다.
+# 앱 ID 는 앱 프로젝트에서 읽는다. --install 이면 config.local.json 에 저장하고,
+# 프로젝트가 아직 없으면 [대기] 로 두었다가 다음 init 이나 task.sh start, result 때 가져온다.
 # 셸 설정 파일(~/.zshrc 등)은 고치지 않는다.
 # 종료 코드: 0 필수 항목 모두 준비됨, 1 필수 항목이 빠짐, 2 사용법 오류.
 set -uo pipefail
@@ -28,6 +30,7 @@ CASKS=()
 
 ok()   { printf '  [ OK ] %s\n' "$*"; }
 miss() { printf '  [필수] %s\n' "$1"; printf '         → %s\n' "$2"; MISSING=$((MISSING + 1)); }
+wait_() { printf '  [대기] %s\n' "$1"; }
 opt()  { printf '  [선택] %s\n' "$1"; printf '         → %s\n' "$2"; }
 has()  { command -v "$1" >/dev/null 2>&1; }
 major() { sed -nE 's/^[^0-9]*([0-9]+).*/\1/p' | head -1; }
@@ -75,8 +78,28 @@ check() {
   echo "task 관리"
   if has bd; then ok "beads"; else miss "beads(bd)" "brew install beads"; FORMULAE+=(beads); fi
 
-  echo "워커 실행 (도입 여부 미정)"
-  if has orca; then ok "Orca"; else opt "Orca" "Orca 앱을 설치하세요."; fi
+  echo "워커 실행"
+  if has orca; then ok "Orca"; else miss "Orca CLI" "Orca 앱을 설치하고 앱 설정에서 CLI 를 켜세요."; fi
+  if [[ ! -f "$ROOT/config.local.json" ]]; then
+    miss "config.local.json" "cp config.example.json config.local.json 후 앱 저장소 경로를 적으세요."
+  elif python3 "$ROOT/scripts/configure.py" --check >/dev/null 2>&1; then
+    ok "앱 저장소 설정, 리더 차단 설정"
+  else
+    miss "리더 차단 설정" "python3 scripts/configure.py"
+  fi
+
+  if [[ -f "$ROOT/config.local.json" ]]; then
+    echo "앱 ID"
+    local state text
+    while IFS=$'\t' read -r state text; do
+      case "$state" in
+        ok) ok "$text" ;;
+        found) opt "$text (아직 저장 안 됨)" "scripts/init.sh --install 로 저장" ;;
+        wait) wait_ "$text. 프로젝트를 만든 뒤 자동으로 가져옵니다." ;;
+        *) miss "${text:-앱 ID 를 읽지 못함}" "config.local.json 을 고치세요." ;;
+      esac
+    done < <(python3 "$ROOT/scripts/app_id.py" $([[ $INSTALL == 1 ]] && echo --save) 2>&1)
+  fi
 }
 
 check
@@ -108,6 +131,9 @@ if [[ $INSTALL == 1 ]]; then
   if (( declined == 0 )); then
     echo
     "$ROOT/mock-server/mock.sh" fetch || MISSING=$((MISSING + 1))
+    if [[ -f "$ROOT/config.local.json" ]] && ! python3 "$ROOT/scripts/configure.py" --check >/dev/null 2>&1; then
+      python3 "$ROOT/scripts/configure.py" && MISSING=$((MISSING - 1))
+    fi
   fi
 fi
 

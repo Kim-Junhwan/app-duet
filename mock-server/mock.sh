@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 목서버(WireMock 단독 jar)를 띄우고 다룬다.
 #
-# 사용: mock-server/mock.sh <명령>
+# 사용: mock-server/mock.sh [--port <포트>] <명령>
 #   up                      띄운다. 이미 떠 있으면 매핑 파일을 다시 읽고 초기화한다.
 #   down [--all]            이 포트의 서버를 내린다. --all 은 이 도구로 띄운 서버 전부.
 #   reset                   매핑 파일 다시 읽기 + 시나리오 상태 초기화 + 요청 기록 삭제.
@@ -12,7 +12,7 @@
 #   logs [-f]               서버 로그.
 #   fetch                   jar 만 받아 검증한다(띄우지 않음).
 #
-# 환경변수: MOCK_PORT (기본 28080). 127.0.0.1 에만 열린다. 포트마다 서버 하나.
+# 포트: --port 또는 환경변수 MOCK_PORT (기본 28080). 127.0.0.1 에만 열린다. 포트마다 서버 하나.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,11 +22,15 @@ TOOLS_DIR="$DIR/../.tools/wiremock"
 RUN_BASE="${TMPDIR:-/tmp}"
 RUN_BASE="${RUN_BASE%/}/multidev-wiremock"
 PORT="${MOCK_PORT:-28080}"
+if [[ "${1:-}" == --port ]]; then
+  [[ $# -ge 2 ]] || { echo "[mock] --port 뒤에 포트를 주세요" >&2; exit 1; }
+  PORT="$2"; shift 2
+fi
 
 log() { echo "[mock] $*" >&2; }
 fail() { log "$*"; exit 1; }
 
-[[ "$PORT" =~ ^[0-9]+$ ]] || fail "MOCK_PORT 는 숫자여야 합니다: $PORT"
+[[ "$PORT" =~ ^[0-9]+$ ]] || fail "포트는 숫자여야 합니다: $PORT"
 ADMIN="http://127.0.0.1:$PORT/__admin"
 RUN_DIR="$RUN_BASE/$PORT"
 
@@ -84,7 +88,7 @@ up() {
   if server_pid >/dev/null && healthy; then
     local other
     other="$(cat "$RUN_DIR/root-dir" 2>/dev/null || true)"
-    [[ "$other" == "$ROOT_DIR" ]] || fail "포트 $PORT 는 다른 작업 폴더의 목서버가 씁니다($other). 다른 MOCK_PORT 를 주세요."
+    [[ "$other" == "$ROOT_DIR" ]] || fail "포트 $PORT 는 다른 작업 폴더의 목서버가 씁니다($other). 다른 --port 를 주세요."
     do_reset
     log "이미 실행 중이라 초기화만 했습니다: http://127.0.0.1:$PORT"
     return
@@ -92,7 +96,7 @@ up() {
   require_java
   ensure_jar
   server_pid >/dev/null && down_one
-  ! lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1 || fail "포트 $PORT 를 다른 프로그램이 쓰고 있습니다. 다른 MOCK_PORT 를 주세요."
+  ! lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1 || fail "포트 $PORT 를 다른 프로그램이 쓰고 있습니다. 다른 --port 를 주세요."
   mkdir -p "$RUN_DIR"
   # 시간대와 인코딩을 고정해 호스트 설정과 상관없이 같은 응답이 나오게 한다.
   nohup java -Duser.timezone=UTC -Dfile.encoding=UTF-8 -cp "$JAR" wiremock.Run \

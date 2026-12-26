@@ -1,0 +1,21 @@
+{
+  "ios": {
+    "repo": "../my-app-ios",
+    "base_branch": "main",
+    "worker_mock_port": 28081,
+    "project": "",
+    "scheme": "",
+    "configuration": "Debug",
+    "app_id": ""
+  },
+  "android": {
+    "repo": "../my-app-android",
+    "base_branch": "main",
+    "worker_mock_port": 28082,
+    "module": "app",
+    "variant": "debug",
+    "app_id": ""
+  },
+  "worker_agent": "claude",
+  "worktree_root": "~/orca/workspaces"
+}
