@@ -16,7 +16,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$DIR/wiremock"
+ROOT_DIR="${MOCK_ROOT:-$DIR/wiremock}"   # MOCK_ROOT 는 e2e 스크립트가 예제 앱의 매핑을 쓸 때만 준다
 VERSIONS_FILE="$DIR/versions.properties"
 TOOLS_DIR="$DIR/../.tools/wiremock"
 RUN_BASE="${TMPDIR:-/tmp}"

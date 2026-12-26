@@ -1,0 +1,6 @@
+{
+  "ios": { "repo": "examples/ios", "base_branch": "main", "worker_mock_port": 28081 },
+  "android": { "repo": "examples/android", "base_branch": "main", "worker_mock_port": 28082 },
+  "worker_agent": "claude",
+  "worktree_root": "~/orca/workspaces"
+}

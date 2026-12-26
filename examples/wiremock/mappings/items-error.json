@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/items"
+  },
+  "response": {
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {}
+  },
+  "priority": 1,
+  "scenarioName": "example-list",
+  "requiredScenarioState": "error"
+}

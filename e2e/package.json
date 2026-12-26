@@ -1,0 +1,21 @@
+{
+  "name": "multidev-e2e",
+  "private": true,
+  "description": "두 OS 공용 e2e. 실행은 e2e/scripts/test-ios.sh, test-android.sh 로만 한다.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@mobilewright/driver-mobilecli": "1.1.0",
+    "@mobilewright/test": "1.1.0",
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.19.1",
+    "mobilewright": "1.1.0",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -33,6 +33,8 @@ miss() { printf '  [필수] %s\n' "$1"; printf '         → %s\n' "$2"; MISSING
 wait_() { printf '  [대기] %s\n' "$1"; }
 opt()  { printf '  [선택] %s\n' "$1"; printf '         → %s\n' "$2"; }
 has()  { command -v "$1" >/dev/null 2>&1; }
+# package.json 에 고정한 버전이 모두 설치돼 있는지
+e2e_ready() { (cd "$ROOT/e2e" && npm ls) >/dev/null 2>&1; }
 major() { sed -nE 's/^[^0-9]*([0-9]+).*/\1/p' | head -1; }
 
 check() {
@@ -54,6 +56,8 @@ check() {
   v="$(node -v 2>/dev/null | major)"
   if [[ -n "$v" && "$v" -ge 20 ]]; then ok "Node.js $v"
   else miss "Node.js 20 이상" "brew install node"; FORMULAE+=(node); fi
+  if e2e_ready; then ok "Mobilewright"
+  else miss "Mobilewright" "scripts/init.sh --install (또는 cd e2e && npm ci)"; fi
 
   echo "iOS"
   if v="$(xcodebuild -version 2>/dev/null | head -1)"; then
@@ -71,6 +75,14 @@ check() {
     has adb || opt "adb 가 PATH 에 없음" "export PATH=\"$sdk/platform-tools:\$PATH\""
     [[ -x "$sdk/emulator/emulator" ]] && ok "Android 에뮬레이터" \
       || miss "Android 에뮬레이터" "Android Studio → SDK Manager → Android Emulator"
+    local tools="$sdk/cmdline-tools/latest/bin" abi=x86_64 image
+    [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]] || abi=arm64-v8a
+    image="system-images;android-$(sed -n 's/^android.api=//p' "$ROOT/e2e/versions.properties");$(sed -n 's/^android.image=//p' "$ROOT/e2e/versions.properties");$abi"
+    [[ -x "$tools/avdmanager" ]] && ok "Android Command-line Tools" \
+      || miss "Android Command-line Tools" "Android Studio → SDK Manager → SDK Tools → Command-line Tools (latest)"
+    # 약관 동의가 필요해 자동으로 받지 않는다
+    [[ -d "$sdk/${image//;//}" ]] && ok "에뮬레이터 이미지" \
+      || miss "에뮬레이터 이미지 $image" "\"$tools/sdkmanager\" \"$image\""
   else
     miss "Android SDK" "Android Studio 를 설치하고 처음 실행해 SDK 를 받으세요. 다른 위치면 ANDROID_HOME 을 지정하세요."
   fi
@@ -127,10 +139,13 @@ if [[ $INSTALL == 1 ]]; then
       declined=1
     fi
   fi
-  # 저장소 안(.tools/)에만 받는 파일
+  # 저장소 안(.tools/, e2e/node_modules/)에만 받는 파일
   if (( declined == 0 )); then
     echo
     "$ROOT/mock-server/mock.sh" fetch || MISSING=$((MISSING + 1))
+    if has npm && ! e2e_ready; then
+      (cd "$ROOT/e2e" && npm ci --no-audit --no-fund) && MISSING=$((MISSING - 1))
+    fi
     if [[ -f "$ROOT/config.local.json" ]] && ! python3 "$ROOT/scripts/configure.py" --check >/dev/null 2>&1; then
       python3 "$ROOT/scripts/configure.py" && MISSING=$((MISSING - 1))
     fi
