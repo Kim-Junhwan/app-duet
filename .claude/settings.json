@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(bd batch *)",
+      "Bash(bd close *)",
+      "Bash(bd create *)",
+      "Bash(bd delete *)",
+      "Bash(bd dep add *)",
+      "Bash(bd dep remove *)",
+      "Bash(bd import *)",
+      "Bash(bd init *)",
+      "Bash(bd label add *)",
+      "Bash(bd label remove *)",
+      "Bash(bd reopen *)",
+      "Bash(bd sql *)",
+      "Bash(bd update *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/hooks/session-start.sh", "timeout": 30 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/guard-bd.py", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
