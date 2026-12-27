@@ -109,8 +109,6 @@ def network(run, admin, since):
             if not matched:
                 missed.append("%s %s" % (q["method"], q["url"]))
     print("목 서버가 받은 요청: %d건" % len(found))
-    if not found:
-        print("경고: 앱이 목 서버를 부르지 않았습니다. 요청이 없는 화면이 아니라면 앱이 다른 서버를 보고 있을 수 있습니다.")
     for line in dict.fromkeys(missed):
         print("매칭 안 된 요청: %s (응답이 정의되지 않았습니다. network.log 참고)" % line)
     return items
@@ -122,11 +120,11 @@ def connections(run, servers):
     rows = list(json_lines(raw))
     if raw.is_file():
         raw.unlink()
-    if not rows:
-        print("외부 연결: 확인하지 못했습니다(앱의 연결이 하나도 기록되지 않음).")
-        return [], False
     hosts = [] if servers == "-" else servers.split()
     found, missing = netwatch.classify(rows, hosts)
+    if not found and not netwatch.seen(rows):
+        print("외부 연결: 기록된 연결이 없습니다. 앱이 아무 데도 연결하지 않았거나, 너무 짧아 놓쳤을 수 있습니다.")
+        return [], False
     items, real, other = [], {}, {}
     for c in found:
         where = "%s:%d (%s, %s)" % (c["ip"], c["port"], c["proto"], c["who"])

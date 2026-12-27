@@ -1,9 +1,9 @@
-"""테스트하는 동안 앱이 어디에 연결했는지 0.5초마다 기록한다. 목 빌드가 운영, 개발 서버를 부르는지 보기 위해서다.
+"""테스트하는 동안 앱이 어디에 연결했는지 iOS 는 0.2초, Android 는 0.1초마다 기록한다. 목 빌드가 운영, 개발 서버를 부르는지 보기 위해서다.
 
   netwatch.py ios <시뮬레이터 UDID> <앱 폴더 이름(X.app)> <기록 파일>
   netwatch.py android <시리얼> <앱 ID> <기록 파일>
 
-막지 않고 보기만 한다. 0.5초 사이에 열고 닫힌 연결은 놓칠 수 있다. 분류는 classify() 가 하고 logs.py 가 부른다.
+막지 않고 보기만 한다. 그 사이에 열고 닫힌 연결은 놓칠 수 있다. 분류는 classify() 가 하고 logs.py 가 부른다.
 """
 import ipaddress
 import json
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-INTERVAL = 0.5
+INTERVAL = {"ios": 0.2, "android": 0.1}   # Android 는 요청이 끝나면 바로 끊는 앱이 많아 0.5초로는 놓쳤다
 GAP = 3000   # 같은 주소가 이만큼(ms) 안 보이다가 다시 보이면 새 연결로 적는다
 
 
@@ -52,7 +52,7 @@ def watch_ios(udid, app, emit):
                         emit(pids[pid], proto, *split(remote))
                 elif line.startswith("TST=") and remote and line[4:] in ("ESTABLISHED", "SYN_SENT"):
                     emit(pids[pid], proto, *split(remote))
-        time.sleep(INTERVAL)
+        time.sleep(INTERVAL["ios"])
 
 
 def split(address):
@@ -73,16 +73,23 @@ def watch_android(serial, app, emit):
     m = re.search(r"^package:%s uid:(\d+)" % re.escape(app), run("adb", "-s", serial, "shell", "pm list packages -U " + app).replace("\r", ""), re.M)
     if not m:
         sys.exit("앱의 uid 를 알 수 없습니다: " + app)
-    loop = "while :; do for f in tcp tcp6 udp udp6; do echo =$f; cat /proc/net/$f; done; sleep %s; done" % INTERVAL
+    loop = "while :; do for f in tcp tcp6 udp udp6; do echo =$f; cat /proc/net/$f; done; sleep %s; done" % INTERVAL["android"]
     p = subprocess.Popen(["adb", "-s", serial, "shell", loop], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, encoding="ascii", errors="replace")
     children.append(p)
-    proto = ""
+    proto, tables, old = "", 0, set()   # old: 시작하기 전에 끝난 연결. 앞 실행의 것이라 뺀다
     for line in p.stdout:
         if line.startswith("="):
             proto = line[1:4].upper()
+            tables += 1
             continue
         f = line.split()
-        if len(f) > 7 and f[7] == m.group(1):
+        if len(f) > 7 and proto == "TCP" and f[3] == "06":
+            # 끝난 연결. 몇 밀리초 만에 끝나 놓친 것도 여기 잠시 남는다. 어느 앱의 것인지는 지워져 있다
+            if tables <= 4:   # 첫 바퀴(tcp, tcp6, udp, udp6)
+                old.add((f[1], f[2]))
+            elif (f[1], f[2]) not in old:
+                emit(ENDED, proto, *decode(f[2]))
+        elif len(f) > 7 and f[7] == m.group(1):
             ip, port = decode(f[2])
             # 01 연결됨, 02 연결 중. UDP 는 상대를 정한 것만 상대 주소가 있다
             if port and (proto == "UDP" or f[3] in ("01", "02")):
@@ -90,6 +97,8 @@ def watch_android(serial, app, emit):
 
 
 children = []
+ENDED = "끝난 연결"
+MOCK = 18080   # Android 앱이 보는 목 서버 포트(lib.sh 의 APP_MOCK_PORT)
 
 
 def main():
@@ -132,10 +141,17 @@ def resolve(hosts):
     return out, missing
 
 
+def seen(rows):
+    """앱의 연결을 하나라도 봤는지. 끝난 연결은 목 서버로 간 것만 앱의 것으로 본다"""
+    return any(r["who"] != ENDED or (local(r["ip"]) and r["port"] == MOCK) for r in rows)
+
+
 def classify(rows, hosts):
     """기록을 (연결 목록, 찾지 못한 도메인) 으로 정리한다. 목 서버(이 기기 안) 연결은 뺀다.
     연결: {at, who, proto, ip, port, host}. host 는 실제 서버 목록에 있는 것만 있다."""
     ips, missing = resolve(hosts)
+    # 끝난 연결은 다른 앱의 것일 수 있다. 실제 서버 목록에 있는 주소만 본다
+    rows = [r for r in rows if r["who"] != ENDED or r["ip"] in ips]
     found, last = [], {}
     for r in rows:
         if local(r["ip"]) or r["port"] == 53:   # 53 은 도메인의 IP 를 묻는 것(DNS)
