@@ -5,7 +5,7 @@
     "worker_mock_port": 28081,
     "project": "",
     "scheme": "",
-    "configuration": "Debug",
+    "configuration": "",
     "app_id": ""
   },
   "android": {
@@ -13,7 +13,7 @@
     "base_branch": "main",
     "worker_mock_port": 28082,
     "module": "app",
-    "variant": "debug",
+    "variant": "",
     "app_id": ""
   },
   "worker_agent": "claude",

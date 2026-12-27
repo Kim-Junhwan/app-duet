@@ -75,7 +75,20 @@ def ios_target(root, cfg):
     return where, scheme
 
 
+def ios_configurations(project):
+    """빌드 구성 이름. 워크스페이스 목록에는 없어 같은 이름의 프로젝트에서 읽는다. 읽지 못하면 []"""
+    inner = project.with_suffix(".xcodeproj")
+    info = xcodebuild("-list", "-project", str(inner)) if inner.exists() else {}
+    return (info.get("project") or {}).get("configurations", [])
+
+
 def find_ios(root, cfg):
+    if not cfg["configuration"]:
+        raise Wait("목 빌드를 먼저 정해야 합니다")
+    # 없는 구성을 주면 xcodebuild 가 다른 구성의 값을 돌려줄 수 있다
+    names = ios_configurations(xcode_project(root, cfg["project"]))
+    if names and cfg["configuration"] not in names:
+        raise Wait("구성 %s 가 아직 없습니다" % cfg["configuration"])
     where, scheme = ios_target(root, cfg)
     ids = {x["buildSettings"].get("PRODUCT_BUNDLE_IDENTIFIER")
            for x in xcodebuild("-showBuildSettings", *where, "-scheme", scheme,
@@ -89,13 +102,62 @@ def find_ios(root, cfg):
     return ids.pop()
 
 
-def find_android(root, cfg):
+def android_build_file(root, cfg):
     module = root / cfg["module"].strip(":").replace(":", "/")
     files = [module / n for n in ("build.gradle.kts", "build.gradle") if (module / n).is_file()]
     if not files:
         if any((root / n).is_file() for n in ("settings.gradle.kts", "settings.gradle")):
             raise Need("모듈 %s 이 없습니다. android.module 에 앱 모듈을 적으세요" % cfg["module"])
         raise Wait("Gradle 프로젝트가 아직 없습니다")
+    return files[0]
+
+
+def gradle_block(text, name):
+    """이름 { … } 의 안쪽. 없으면 빈 문자열"""
+    m = re.search(r"\b%s\s*\{" % name, text)
+    if not m:
+        return ""
+    depth = 1
+    for i in range(m.end(), len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if not depth:
+            return text[m.end():i]
+    return ""
+
+
+def gradle_items(block):
+    """블록 바로 안의 항목 {이름: 내용}. create("mock") { … }, debug { … } 두 모양을 읽는다"""
+    out, i = {}, 0
+    pattern = re.compile(r"""(?:(?:create|register|getByName|named|maybeCreate)\s*\(\s*["'](\w+)["'][^)]*\)|\b(\w+))\s*\{""")
+    while True:
+        m = pattern.search(block, i)
+        if not m:
+            return out
+        depth, end = 1, m.end()
+        while end < len(block) and depth:
+            depth += {"{": 1, "}": -1}.get(block[end], 0)
+            end += 1
+        out[m.group(1) or m.group(2)] = block[m.end():end - 1]
+        i = end
+
+
+def gradle_text(path):
+    return re.sub(r"/\*.*?\*/|^\s*//.*$", "", path.read_text(encoding="utf-8"), flags=re.S | re.M)
+
+
+def android_variants(path):
+    """빌드 파일을 글자로 읽은 빌드 변형 후보. 스크립트로 만든 변형은 빠질 수 있다."""
+    text = gradle_text(path)
+    types = list(dict.fromkeys(["debug", "release", *gradle_items(gradle_block(text, "buildTypes"))]))
+    flavors = list(gradle_items(gradle_block(text, "productFlavors")))
+    return [f + t[0].upper() + t[1:] for f in flavors for t in types] if flavors else types
+
+
+def find_android(root, cfg):
+    path = android_build_file(root, cfg)
+    module = path.parent
+    if not cfg["variant"]:
+        raise Wait("목 빌드를 먼저 정해야 합니다")
     # 한 번이라도 빌드했으면 결과물에 변형별로 확정된 값이 있다
     for meta in module.glob("build/outputs/apk/**/output-metadata.json"):
         try:
@@ -104,12 +166,17 @@ def find_android(root, cfg):
             continue
         if data.get("variantName") == cfg["variant"] and data.get("applicationId"):
             return data["applicationId"]
-    text = re.sub(r"/\*.*?\*/|^\s*//.*$", "", files[0].read_text(encoding="utf-8"), flags=re.S | re.M)
+    if cfg["variant"] not in android_variants(path):
+        raise Wait("빌드 변형 %s 가 아직 없습니다" % cfg["variant"])
+    text = gradle_text(path)
     ids = re.findall(r"\bapplicationId\s*(?:=|\s)\s*[\"']([\w.]+)[\"']", text)
     if len(ids) == 1 and not re.search(r"applicationIdSuffix|productFlavors", text):
         return ids[0]
-    raise Need("빌드 변형 %s 의 앱 ID 는 빌드해야 확정됩니다. 한 번 빌드한 뒤 다시 실행하거나 "
-               "android.app_id 에 직접 적으세요" % cfg["variant"])
+    kind = gradle_items(gradle_block(text, "buildTypes")).get(cfg["variant"], "")
+    suffix = re.findall(r"\bapplicationIdSuffix\s*(?:=|\s)\s*[\"']([\w.]+)[\"']", kind)
+    if len(ids) == 1 and len(suffix) == 1 and "productFlavors" not in text:
+        return ids[0] + suffix[0]
+    raise Wait("빌드 변형 %s 의 앱 ID 는 빌드해야 확정됩니다. 테스트를 한 번 돌리면 정해집니다" % cfg["variant"])
 
 
 FIND = {"ios": find_ios, "android": find_android}

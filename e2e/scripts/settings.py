@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import app_id  # noqa: E402
 import config  # noqa: E402
+import mock_build  # noqa: E402
 
 
 def main():
@@ -23,6 +24,12 @@ def main():
         root = Path(os.path.expanduser(given)).resolve() if given else app["repo"]
         if not root.is_dir():
             raise app_id.Wait("앱 폴더가 없습니다: %s" % root)
+        state, found = mock_build.state(cfg, os_name, root)
+        if state == "wait":
+            raise app_id.Wait("앱 프로젝트가 아직 없습니다: %s" % root)
+        if state != "ok":
+            raise app_id.Need("%s 목 빌드가 정해지지 않아 실행하지 않습니다(%s). %s"
+                              % (app_id.NAMES[os_name], mock_build.listing(found), mock_build.how(os_name)))
         out = {"APP_DIR": root}
         if os_name == "ios":
             where, scheme = app_id.ios_target(root, app)

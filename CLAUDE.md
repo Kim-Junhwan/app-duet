@@ -3,7 +3,7 @@
 iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이션 저장소. 앱 코드는 여기에 두지 않는다(환경 확인용 `examples/` 만 예외).
 목표는 **누구나 이 저장소를 받아 같은 환경에서 같은 방식으로 작업하는 것**이다.
 
-> 현재 상태: 구성 단계. 아래 "구조"에서 e2e 기기 한 대 실행(`e2e/`, `examples/`. Android 는 에뮬레이터에서 아직 검증하지 못했다), 목 서버(`mock-server/`)와 task 관리(`scripts/task.sh`), 워커 정의(`agents/`), `scripts/init.sh`, 스킬 4개(`writing-specs`, `defining-user-tasks`, `tracking-task-beads`, `managing-mock-server`), 빈 화면 목록 `specs/app/screens.md`, 빈 `scenarios/` 만 있고 나머지는 아직 없다. 만들 때마다 이 문서를 맞춰 고친다.
+> 현재 상태: 구성 단계. 아래 "구조"에서 e2e 기기 한 대 실행(`e2e/`, `examples/`. 두 OS 모두 예제 앱으로 확인했다), 목 서버(`mock-server/`)와 task 관리(`scripts/task.sh`), 워커 정의(`agents/`), `scripts/init.sh`, 스킬 4개(`writing-specs`, `defining-user-tasks`, `tracking-task-beads`, `managing-mock-server`), 빈 화면 목록 `specs/app/screens.md`, 빈 `scenarios/` 만 있고 나머지는 아직 없다. 만들 때마다 이 문서를 맞춰 고친다.
 > 없는 스킬이나 스크립트를 있다고 가정하지 않는다.
 
 ## 배치
@@ -15,7 +15,7 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 └── <android-app>/  ← 앱 저장소 (독립)
 ```
 
-- 앱 저장소는 형제 폴더로 두고 경로를 `config.local.json` 에 적는다(형식은 `config.example.json`, git 제외). `app_id` 는 비워 두면 프로젝트가 생긴 뒤 자동으로 채워진다.
+- 앱 저장소는 형제 폴더로 두고 경로를 `config.local.json` 에 적는다(형식은 `config.example.json`, git 제외). 앱의 목 빌드(스킴과 구성, 빌드 변형)는 `scripts/init.sh` 가 후보를 보이고 묻는다. 리더는 추측해서 고르지 않고 사용자에게 물어 `--set` 으로 저장한다. `app_id` 는 비워 두면 프로젝트가 생긴 뒤 자동으로 채워진다.
 - 리더 세션은 이 저장소에서 연다. 앱 저장소를 `--add-dir` 로 열지 않는다.
 - 작업 폴더(상위)에는 `CLAUDE.md`를 두지 않는다. 앱 저장소에서 도는 워커 세션에 섞여 로드된다.
 
@@ -82,6 +82,7 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 - 고정 시간 대기(`sleep`)를 쓰지 않는다. 화면 요소나 목 서버 상태를 기다린다.
 - 테스트는 직접 부르지 않고 `e2e/scripts/test-ios.sh`, `test-android.sh <대상>` 으로 돌린다(빌드, 설치, 기기 지정, 잠금, 목 서버, 통계 끔을 스크립트가 맡는다). 매번 다시 빌드하고, 워커 worktree 는 `--app-dir` 로 준다. 대상과 옵션은 `--help` 로 본다.
 - 종료 코드는 0 통과, 1 테스트 실패, 2 환경 오류다. 2 는 앱 판정이 아니다. 결과는 `reports/runs/<시각>-<os>/summary.md` 부터 본다.
+- 실패 원인은 같은 폴더의 `timeline.log`(테스트 단계, 앱 로그, 통신, 크래시를 시간순으로 합친 것)에서 본다. 앱 로그와 크래시는 아직 iOS 만 모은다. Android 는 단계와 통신만 있다.
 - 전제는 `launch({ '<시나리오>': '<상태>' })` 로 만든다. 코드로 확인할 수 없는 기대 결과는 `manual('…')` 로 남기고 스크린샷을 보고 판정한다.
 - 앱이 갖춰야 할 조건(목 서버 주소, 식별자, 로그인 우회)은 `docs/app-requirements.md` 다.
 - 판정은 e2e 테스트 결과로 한다. 빌드 성공, 워커 보고, mobile-mcp로 눌러 본 것은 판정이 아니다.
@@ -101,7 +102,7 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 | 경로 | 내용 |
 |---|---|
 | `agents/` | 워커 정의. `task.sh start` 가 지시서로 만든다(결과는 `.work/`, git 제외) |
-| `scripts/` | `configure.py`(리더 차단 설정), `app_id.py`(앱 프로젝트에서 앱 ID 읽기), `init.sh`(환경 점검, `--install` 로 설치), `task.sh`(task 상태), `screens.py`(화면 목록과 사양 검사), `hooks/`(Claude 훅) |
+| `scripts/` | `configure.py`(리더 차단 설정), `app_id.py`(앱 프로젝트에서 앱 ID 읽기), `mock_build.py`(앱의 목 빌드 정하기), `init.sh`(환경 점검, `--install` 로 설치), `task.sh`(task 상태), `screens.py`(화면 목록과 사양 검사), `hooks/`(Claude 훅) |
 | `specs/app/` | 앱의 현재 동작 사양. `screens.md` 는 화면 ID 와 요소 식별자 정본 |
 | `specs/<feature>/` | 기능 사양 정본 |
 | `scenarios/` | 요청별 task 정의(정본) |

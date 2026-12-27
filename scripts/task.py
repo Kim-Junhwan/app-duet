@@ -36,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_id  # noqa: E402
 import config  # noqa: E402
+import mock_build  # noqa: E402
 import screens  # noqa: E402
 
 ROOT = config.ROOT
@@ -268,7 +269,24 @@ def tell(issue, os_name, subject, body):
     return ok
 
 
-def write_briefs(cfg, issue):
+NO_MOCK_BUILD = """**이 앱에는 아직 목 빌드가 없다.** 이 task 에서 0번 조건대로 만들고, 정한 이름을 보고한다. 이름을 보고해야 리더가 판정할 수 있다.
+
+"""
+
+
+def mock_states(cfg, epic):
+    """{os: ok, add, wait, need}. 워커가 이미 만들었을 수 있어 worktree 를 먼저 본다"""
+    out = {}
+    for o in OSES:
+        roots = [Path(t) for t in [tree_path(epic, o)] if t]
+        try:
+            out[o] = mock_build.state(cfg, o, *roots, cfg[o]["repo"])[0]
+        except app_id.Need:
+            out[o] = "need"
+    return out
+
+
+def write_briefs(cfg, issue, mock):
     req, t = req_of(issue), tname(issue)
     intro, blocks = read_doc(req)
     body = next((b for n, _, b in blocks if n == tnum(issue)), None)
@@ -290,6 +308,8 @@ def write_briefs(cfg, issue):
                   "CONTEXT": intro + "\n\n### 이 요청의 task 목록\n\n" + others,
                   "SPECS": ", ".join(specs) or "없음(위 내용이 전부다)",
                   "SCREENS": "\n\n".join(parts) or "이 task 가 쓰는 화면으로 적힌 것이 없다.",
+                  "MOCK_BUILD": NO_MOCK_BUILD if mock[o] in ("add", "wait") else
+                  "" if mock[o] == "need" else "이 앱의 목 빌드: %s\n\n" % mock_build.describe(cfg, o),
                   "REQUIREMENTS": re.sub(r"^## ", "### ", needs, flags=re.M),
                   "BASE_BRANCH": cfg[o]["base_branch"], "PORT": str(cfg[o]["port"]),
                   "MOCK": '"%s"' % (ROOT / "mock-server" / "mock.sh")}
@@ -347,8 +367,9 @@ def fill_app_ids(cfg, epic):
 
 
 def cmd_brief(a):
-    _, i = find(a.t)
-    for path in write_briefs(need_config(), i).values():
+    issues, i = find(a.t)
+    cfg = need_config()
+    for path in write_briefs(cfg, i, mock_states(cfg, epic_of(issues, req_of(i)))).values():
         print(path)
 
 
@@ -461,8 +482,12 @@ def cmd_start(a):
         fail("%s 의 사양에 '확인 필요' 가 남아 있습니다: %s\n사용자에게 묻고 사양에 반영한 뒤 시작하세요. 기다리는 동안은 hold 로 막습니다."
              % (a.t, ", ".join(open_items)))
     cfg = need_config()
+    mock = mock_states(cfg, epic_of(issues, req_of(i)))
+    unset = [OS_NAMES[o] for o in OSES if mock[o] == "need"]
+    if unset:
+        fail("%s 목 빌드가 정해지지 않았습니다. scripts/init.sh 로 후보를 보고 사용자에게 물어 저장한 뒤 시작하세요." % ", ".join(unset))
     fill_app_ids(cfg, epic_of(issues, req_of(i)))
-    briefs = write_briefs(cfg, i)
+    briefs = write_briefs(cfg, i, mock)
     todo = [o for o in OSES if o not in workers(i)]
     if not todo:
         print("[task] %s 는 이미 두 워커에게 지시했습니다 (%s)." % (a.t, results_text(i)))

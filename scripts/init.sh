@@ -2,7 +2,10 @@
 # 이 저장소를 쓰기 위한 환경을 점검하고, 원하면 설치한다.
 #
 # 사용: scripts/init.sh [--install [-y]]
-#   (없음)      점검만 한다. 아무것도 바꾸지 않는다.
+#       scripts/init.sh --set <키>=<값> [--set …]
+#   (없음)      점검한다. 앱의 목 빌드가 정해지지 않았고 터미널이면 물어서 저장한다. 그 밖에는 바꾸지 않는다.
+#   --set       앱의 목 빌드를 config.local.json 에 저장한다. 키: ios.scheme, ios.configuration, android.variant
+#               (프로젝트나 모듈이 여럿이면 ios.project, android.module). 목 빌드가 없어 워커가 만들게 하려면 ios.mock_build=add
 #   --install   빠진 것 중 자동 설치가 되는 것을 Homebrew 로 설치한다. 실행 전에 목록을 보이고 묻는다.
 #   -y          묻지 않고 설치한다(--install 과 함께).
 #
@@ -14,9 +17,11 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-INSTALL=0 YES=0
-for a in "$@"; do
+INSTALL=0 YES=0 SET=()
+while [[ $# -gt 0 ]]; do
+  a="$1"; shift
   case "$a" in
+    --set) [[ $# -gt 0 ]] || { echo "--set 뒤에 <키>=<값> 을 주세요" >&2; exit 2; }; SET+=("$1"); shift ;;
     --install) INSTALL=1 ;;
     -y) YES=1 ;;
     -h|--help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -24,7 +29,14 @@ for a in "$@"; do
   esac
 done
 
+if (( ${#SET[@]} )); then
+  [[ $INSTALL == 0 ]] || { echo "--set 과 --install 은 따로 실행하세요" >&2; exit 2; }
+  python3 "$ROOT/scripts/mock_build.py" set "${SET[@]}" || exit 2
+  exit 0
+fi
+
 MISSING=0
+UNSET=0   # 목 빌드를 정하지 않은 앱이 있다
 FORMULAE=()
 CASKS=()
 
@@ -38,7 +50,7 @@ e2e_ready() { (cd "$ROOT/e2e" && npm ls) >/dev/null 2>&1; }
 major() { sed -nE 's/^[^0-9]*([0-9]+).*/\1/p' | head -1; }
 
 check() {
-  MISSING=0; FORMULAE=(); CASKS=()
+  MISSING=0; UNSET=0; FORMULAE=(); CASKS=()
   local v
 
   echo "공통"
@@ -103,13 +115,21 @@ check() {
   fi
 
   if [[ -f "$ROOT/config.local.json" ]]; then
+    echo "앱의 목 빌드"
+    local state text todo
+    while IFS=$'\t' read -r state text todo; do
+      case "$state" in
+        ok) ok "$text" ;;
+        wait) wait_ "$text" ;;
+        *) miss "$text" "${todo:-config.local.json 을 고치세요.}"; UNSET=1 ;;
+      esac
+    done < <(python3 "$ROOT/scripts/mock_build.py" status 2>&1)
     echo "앱 ID"
-    local state text
     while IFS=$'\t' read -r state text; do
       case "$state" in
         ok) ok "$text" ;;
         found) opt "$text (아직 저장 안 됨)" "task.sh start 때 자동으로 저장. 지금 저장하려면 scripts/init.sh --install" ;;
-        wait) wait_ "$text. 프로젝트를 만든 뒤 자동으로 가져옵니다." ;;
+        wait) wait_ "$text. 준비되면 자동으로 가져옵니다." ;;
         *) miss "${text:-앱 ID 를 읽지 못함}" "config.local.json 을 고치세요." ;;
       esac
     done < <(python3 "$ROOT/scripts/app_id.py" $([[ $INSTALL == 1 ]] && echo --save) 2>&1)
@@ -117,6 +137,11 @@ check() {
 }
 
 check
+if [[ $UNSET == 1 && -t 0 && -t 1 ]]; then
+  python3 "$ROOT/scripts/mock_build.py" ask
+  printf '\n다시 점검합니다.\n'
+  check
+fi
 
 if [[ $INSTALL == 1 ]]; then
   count=$(( ${#FORMULAE[@]} + ${#CASKS[@]} ))

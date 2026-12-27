@@ -12,7 +12,7 @@ import config  # noqa: E402
 
 TARGET = config.ROOT / ".claude" / "settings.local.json"
 # sandbox 밖에서 돌아야 하는 빌드, 기기, 도구 명령. 명령 전체가 이 모양일 때만 적용된다.
-EXCLUDED = ["xcodebuild *", "xcrun *", "adb *", "orca *", "scripts/task.sh *", "mock-server/mock.sh *",
+EXCLUDED = ["xcodebuild *", "xcrun *", "adb *", "orca *", "scripts/task.sh *", "scripts/init.sh", "scripts/init.sh *", "mock-server/mock.sh *",
             "e2e/scripts/test-ios.sh *", "e2e/scripts/test-android.sh *"]
 
 

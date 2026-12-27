@@ -1,6 +1,17 @@
 {
-  "ios": { "repo": "examples/ios", "base_branch": "main", "worker_mock_port": 28081 },
-  "android": { "repo": "examples/android", "base_branch": "main", "worker_mock_port": 28082 },
+  "ios": {
+    "repo": "examples/ios",
+    "base_branch": "main",
+    "worker_mock_port": 28081,
+    "scheme": "Example",
+    "configuration": "Debug"
+  },
+  "android": {
+    "repo": "examples/android",
+    "base_branch": "main",
+    "worker_mock_port": 28082,
+    "variant": "debug"
+  },
   "worker_agent": "claude",
   "worktree_root": "~/orca/workspaces"
 }

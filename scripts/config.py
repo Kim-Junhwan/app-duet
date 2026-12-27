@@ -12,9 +12,10 @@ class ConfigError(Exception):
     pass
 
 
-# 비워 둘 수 있는 앱 프로젝트 값과 기본값. app_id 는 scripts/app_id.py 가 채운다
-APP = {"ios": {"project": "", "scheme": "", "configuration": "Debug", "app_id": ""},
-       "android": {"module": "app", "variant": "debug", "app_id": ""}}
+# 비워 둘 수 있는 앱 프로젝트 값과 기본값. app_id 는 scripts/app_id.py 가 채운다.
+# 목 빌드(scheme, configuration, variant)는 기본값을 두지 않는다. 추측한 빌드가 운영 서버를 볼 수 있다(scripts/mock_build.py)
+APP = {"ios": {"project": "", "scheme": "", "configuration": "", "mock_build": "", "app_id": ""},
+       "android": {"module": "app", "variant": "", "mock_build": "", "app_id": ""}}
 
 
 def load(need_repos=True, file=FILE):
