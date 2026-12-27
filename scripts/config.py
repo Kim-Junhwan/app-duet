@@ -1,6 +1,7 @@
 """config.local.json 읽기. 형식은 config.example.json. 상대 경로는 이 저장소 기준이다."""
 import json
 import os
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,3 +39,23 @@ def load(need_repos=True, file=FILE):
     except (ValueError, KeyError, TypeError) as e:
         raise ConfigError("config.local.json 형식이 잘못됐습니다(%s). config.example.json 과 비교하세요." % e)
     return out
+
+
+def not_in_orca(cfg):
+    """Orca 에 등록되지 않은 앱 저장소. 등록되어야 워커를 띄울 수 있다. 목록을 읽지 못하면 []"""
+    try:
+        p = subprocess.run(["orca", "repo", "list", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, encoding="utf-8", timeout=30)
+        found = json.loads(p.stdout)["result"]
+        found = found["repos"] if isinstance(found, dict) else found
+        known = {Path(r["path"]).resolve() for r in found}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return []
+    return [cfg[o]["repo"] for o in OSES if cfg[o]["repo"].is_dir() and cfg[o]["repo"] not in known]
+
+
+if __name__ == "__main__":   # init.sh 가 부른다
+    try:
+        print("\n".join(map(str, not_in_orca(load(need_repos=False)))))
+    except ConfigError:
+        pass

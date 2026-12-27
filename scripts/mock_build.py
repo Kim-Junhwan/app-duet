@@ -125,8 +125,8 @@ def cmd_status(cfg):
             print("need\t%s 목 빌드가 정해지지 않았습니다 (%s)\t목 빌드가 있으면: %s | 없어서 워커가 추가하게 하려면: "
                   "scripts/init.sh --set %s.mock_build=add" % (name, listing(found), how(o), o))
     if cfg["real_servers"] is None:
-        print("need\t목 빌드가 부르면 안 되는 운영, 개발 서버를 정하지 않았습니다\t"
-              "scripts/init.sh --set real_servers=<도메인>,<도메인> (없으면 none)")
+        print("need\t앱이 실제로 통신하는 서버의 주소를 정하지 않았습니다. 테스트 중 앱이 여기에 연결하면 실패로 봅니다\t"
+              "예: scripts/init.sh --set real_servers=api.example.com,dev-api.example.com (아직 서버가 없으면 none)")
     else:
         print("ok\t실제 서버 목록: %s\t" % ("%d개" % len(cfg["real_servers"]) if cfg["real_servers"] else "없음"))
 
@@ -179,9 +179,10 @@ def cmd_ask(cfg):
 
 
     while cfg["real_servers"] is None:
-        print("\n앱이 쓰는 운영, 개발 서버의 도메인을 적어 주세요. 테스트 중 목 빌드가 여기에 연결하면 실패로 봅니다.")
+        print("\n앱이 실제로 통신하는 서버(실제 사용자가 쓰는 운영 서버, 개발팀이 쓰는 개발 서버)의 주소를 적어 주세요."
+              "\n테스트는 가짜 응답을 주는 목 서버만 써야 해서, 앱이 여기에 연결하면 실패로 봅니다. 예: api.example.com, dev-api.example.com")
         try:
-            answer = input("  쉼표로 구분 (없으면 none, Enter: 나중에): ").strip()
+            answer = input("  쉼표로 구분 (아직 서버가 없으면 none, Enter: 나중에): ").strip()
             if not answer:
                 return
             save_servers(servers(answer))

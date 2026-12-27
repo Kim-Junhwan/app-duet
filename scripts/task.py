@@ -340,6 +340,27 @@ def write_briefs(cfg, issue, mock):
     return out
 
 
+def worker_info(dispatch):
+    """(작업 폴더 '<저장소 ID>::<경로>', Orca 의 task ID, 원문). 모르면 None"""
+    ok, data, raw = orca("worker-show", "--dispatch", dispatch)
+    r = (data.get("result") or {}) if ok else {}
+    return r.get("workspace"), r.get("taskId"), raw
+
+
+def record_trees(issues, issue):
+    """시작할 때 기록하지 못한 작업 폴더를 채운다."""
+    epic, missing = epic_of(issues, req_of(issue)), False
+    for o, d in workers(issue).items():
+        if not worktree(epic, o):
+            tree, _, raw = worker_info(d)
+            if tree:
+                note(epic, "[worktree %s] %s" % (o, tree))
+                missing = True
+            else:
+                print("[task] 경고: %s 워커(%s)의 작업 폴더를 알 수 없습니다: %s" % (OS_NAMES[o], d, raw[:300]))
+    return load() if missing else issues
+
+
 def launch(cfg, issue, epic, os_name, *source):
     """워커 하나를 띄우고 기록한다. 같은 요청의 다음 task 는 같은 worktree 에서 새 워커로 이어 간다."""
     c, req, t = cfg[os_name], req_of(issue), tname(issue)
@@ -353,10 +374,11 @@ def launch(cfg, issue, epic, os_name, *source):
     m = re.search(r"\bctx_[0-9A-Za-z]+", json.dumps(data) if data else raw)
     if m:
         note(issue, "[워커 %s] %s" % (os_name, m.group(0)))
-        _, shown, _ = orca("worker-show", "--dispatch", m.group(0))
-        tree = ((shown.get("result") or {}).get("worker") or {}).get("worktreeId")
+        tree, _, shown = worker_info(m.group(0))
         if tree and not place:
             note(epic, "[worktree %s] %s" % (os_name, tree))
+        elif not tree:
+            print("[task] 경고: %s 워커의 작업 폴더를 기록하지 못했습니다. verify 때 다시 확인합니다: %s" % (OS_NAMES[os_name], shown[:300]))
     if ok and m:
         print("[task] %s 워커 시작: %s" % (OS_NAMES[os_name], m.group(0)))
         return True
@@ -395,9 +417,8 @@ def cmd_restart(a):
     old = workers(i).get(a.os)
     if i["status"] != "in_progress" or not old:
         fail("%s 에 다시 띄울 %s 워커가 없습니다. start 를 쓰세요." % (a.t, OS_NAMES[a.os]))
-    ok, shown, raw = orca("worker-show", "--dispatch", old)
-    task_id = ((shown.get("result") or {}).get("dispatch") or {}).get("taskId")
-    if not ok or not task_id:
+    _, task_id, raw = worker_info(old)
+    if not task_id:
         fail("이전 워커를 확인할 수 없습니다: " + raw[:500])
     if not launch(need_config(), i, epic_of(issues, req_of(i)), a.os, "--task", task_id, "--retry-of", old):
         sys.exit(1)
@@ -515,6 +536,10 @@ def cmd_start(a):
         return
     if not shutil.which("orca"):
         fail("Orca CLI 가 없습니다. scripts/init.sh 로 확인하세요.")
+    absent = config.not_in_orca(cfg)
+    if absent:
+        fail("앱 저장소가 Orca 에 등록되지 않았습니다. 등록한 뒤 시작하세요:\n  "
+             + "\n  ".join('orca repo add --path "%s"' % p for p in absent))
     bd("update", i["id"], "--status", "in_progress")
     print("[task] %s 시작: %s" % (a.t, i["title"]))
     done = [launch(cfg, i, epic_of(issues, req_of(i)), o, "--spec-file", str(briefs[o]),
@@ -640,6 +665,7 @@ def cmd_verify(a):
         fail("%s 는 관찰만 하는 task 입니다. 직접 보고 result 로 기록하세요." % a.t)
     if not test_version(a.t):
         fail("%s 의 테스트가 없습니다. e2e/%s/%s.test.ts 를 먼저 쓰세요." % (a.t, req_of(i), a.t))
+    issues = record_trees(issues, i)
     fill_app_ids(need_config(), epic_of(issues, req_of(i)))
     done = [verify_one(a.t, o, ["--no-window"] if a.no_window and o == "android" else [])
             for o in ([a.os] if a.os else OSES)]
@@ -708,6 +734,9 @@ def cmd_close(a):
             fail("%s 를 닫을 수 없습니다. 다시 verify 하세요.\n  %s" % (a.t, "\n  ".join(stale)))
     bd("close", i["id"], "--reason", "ios pass, android pass")
     print("[task] %s 완료." % a.t)
+    for o in workers(i):   # 워커가 띄우고 내리지 않은 목 서버
+        subprocess.run([str(ROOT / "mock-server" / "mock.sh"), "--port", str(need_config()[o]["port"]), "down"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for o, d in workers(i).items():  # 다음 task 는 새 워커가 같은 worktree 에서 이어 간다
         ok, _, raw = orca("worker-release", "--dispatch", d)
         if not ok:
@@ -781,6 +810,22 @@ def cmd_finish(a):
     print("[task] %s 요청을 마쳤습니다." % a.req)
 
 
+def start_blockers(epic, issue):
+    """start 가 거부할 이유 중 사람이 답해야 풀리는 것. 새 세션이 왜 멈췄는지 알 수 있게 status 에 보인다"""
+    out = []
+    try:
+        cfg = config.load()
+        mock = mock_states(cfg, epic)
+        unset = [OS_NAMES[o] for o in OSES if mock[o] == "need"]
+        if unset:
+            out.append("%s 목 빌드를 사용자에게 물어야 합니다(scripts/init.sh 에 후보)" % ", ".join(unset))
+    except config.ConfigError as e:
+        out.append(str(e))
+    path = ROOT / ref(req_of(issue))
+    body = next((b for n, _, b in read_doc(req_of(issue))[1] if n == tnum(issue)), "") if path.is_file() else ""
+    return out + ["사양에 확인 필요가 남음: " + x for x in screens.undecided(body)]
+
+
 def show(only=None):
     issues = load()
     ready = ready_ids()
@@ -809,6 +854,8 @@ def show(only=None):
         nexts = [i for i in ts if i["status"] == "open" and i["id"] in ready]
         if nexts and not active:
             print("  다음: %s" % nexts[0]["title"])
+            for text in start_blockers(e, nexts[0]):
+                print("    아직 시작할 수 없음: " + text)
             if len(nexts) > 1:
                 print("  그 밖에 시작 가능: " + ", ".join(tname(i) for i in nexts[1:]))
         if held:

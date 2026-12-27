@@ -115,6 +115,12 @@ check() {
     miss "리더 차단 설정" "python3 scripts/configure.py"
   fi
 
+  if [[ -f "$ROOT/config.local.json" ]] && has orca; then
+    while IFS= read -r v; do
+      [[ -z "$v" ]] || miss "Orca 에 등록되지 않은 앱 저장소: $v" "orca repo add --path \"$v\""
+    done < <(python3 "$ROOT/scripts/config.py")
+  fi
+
   if [[ -f "$ROOT/config.local.json" ]]; then
     echo "앱의 목 빌드"
     local state text todo
