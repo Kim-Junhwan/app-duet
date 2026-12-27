@@ -41,6 +41,18 @@ boot() {
 # 앱이 볼 목 서버 주소. 시뮬레이터 전역 설정이라 앱 데이터를 지워도 남는다.
 set_mock_url() { xcrun simctl spawn "$DEVICE_ID" defaults write -g MockServerURL -string "http://localhost:$MOCK_PORT" 2>/dev/null; }
 
+# 앱 자신의 로그(Logger, os_log), NSLog, Swift 오류 문구, 시스템 오류만 받는다. 전부 받으면 10초에 5MB 쯤 쌓인다. print 는 잡히지 않는다.
+start_app_log() {
+  local app _
+  app="$(basename "$(xcrun simctl get_app_container "$DEVICE_ID" "$APP_ID" app 2>/dev/null)")"
+  xcrun simctl spawn "$DEVICE_ID" log stream --style ndjson --level debug --predicate "processImagePath CONTAINS \"/$app/\" AND (senderImagePath CONTAINS \"/$app/\" OR messageType == error OR messageType == fault OR (subsystem == \"\" AND senderImagePath ENDSWITH \"/Foundation\") OR senderImagePath ENDSWITH \"/libswiftCore.dylib\")" \
+    >"$RUN_DIR/app.ndjson" 2>&1 &
+  LOG_PID=$!
+  # 안내 줄이 나오면 받기 시작한 것이다
+  for _ in $(seq 50); do [[ ! -s "$RUN_DIR/app.ndjson" ]] || return 0; sleep 0.2; done
+  warn "앱 로그를 받지 못하고 있습니다. 테스트는 계속합니다."
+}
+
 build_and_install() {
   local out app="" a
   out="$ROOT/.work/build/ios-$(shasum <<<"$APP_DIR" | cut -c1-8)"

@@ -27,6 +27,7 @@ export default defineConfig({
   viewTree: 'on-failure',
   reporter: [
     ['list'],
+    ['./_common/events-reporter.ts'],
     ['json', { outputFile: `${E2E_OUTPUT_DIR}/report.json` }],
     ['junit', { outputFile: `${E2E_OUTPUT_DIR}/report.xml` }],
   ],

@@ -54,6 +54,17 @@ def save_screens(t, title, folder):
         yield "%s/%s" % (folder.name, out.name)
 
 
+def load_logs(folder):
+    """logs.py 가 모은 테스트별 기록. {(파일, 제목): [시도마다 하나]}"""
+    out = {}
+    try:
+        for t in json.loads((folder / "logs.json").read_text(encoding="utf-8")):
+            out.setdefault((t["file"], t["title"]), []).append(t)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
 def main():
     command, path = sys.argv[1], Path(sys.argv[2])
     try:
@@ -67,7 +78,10 @@ def main():
         return
     names = {"expected": "통과", "unexpected": "실패", "flaky": "불안정(재시도로 통과)", "skipped": "건너뜀"}
     count = {k: sum(t["status"] == k for _, _, t in found) for k in names}
-    broken = [t for _, _, t in found if t["status"] == "unexpected" and tool_error(t)]
+    logs = load_logs(path.parent)
+    # 앱이 크래시하면 기기 통신도 끊길 수 있다. 그때는 환경 오류가 아니라 앱 실패다
+    broken = [t for f, title, t in found if t["status"] == "unexpected" and tool_error(t)
+              and not any(x["crashes"] for x in logs.get((str(f), title), []))]
     shown = [(names[k], n - (len(broken) if k == "unexpected" else 0)) for k, n in count.items()] + [("환경 오류", len(broken))]
     print("테스트 %d개: %s" % (len(found), ", ".join("%s %d" % x for x in shown if x[1]) or "없음"))
     for f, title, t in found:
@@ -79,6 +93,16 @@ def main():
                     print("    " + line)
             for image in save_screens(t, title, path.parent / "screen"):
                 print("    실패한 화면: " + image)
+        tries = logs.get((str(f), title), [])
+        for x in tries:
+            for c in x["crashes"]:
+                print("    앱 크래시%s: %s" % ("(테스트는 통과했지만 확인이 필요합니다)" if t["status"] == "expected" else "", c))
+            if x["gone"] and not x["crashes"]:
+                print("    앱이 스스로 꺼졌습니다. 크래시 보고서는 찾지 못했습니다.")
+        if t["status"] == "unexpected" and tries and tries[-1]["tail"]:
+            print("    마지막 기록:")
+            for line in tries[-1]["tail"]:
+                print("      " + line)
         for a in t.get("annotations", []):
             if a["type"] == "manual":
                 print("    눈으로 확인: " + a["description"])

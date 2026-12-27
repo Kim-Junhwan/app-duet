@@ -12,6 +12,7 @@ export MOBILEWRIGHT_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
 HELD=()
 MOCK_STARTED=""
 TEST_PID=""
+LOG_PID=""
 RUN_DIR=""
 # 사용자가 주는 값은 옵션으로만 받는다. 셸에 남은 같은 이름의 환경변수가 조용히 적용되지 않게 비운다
 APP_DIR="" DEVICE="" MOCK_PORT="" BUILD=1 WINDOW=1 WAIT=1800
@@ -170,6 +171,7 @@ on_exit() {
   set +e
   # 테스트가 도는 중에 멈췄으면 함께 끝낸다
   [[ -z "$TEST_PID" ]] || { kill "$TEST_PID" && wait "$TEST_PID"; } 2>/dev/null
+  stop_app_log
   declare -F device_cleanup >/dev/null && device_cleanup
   [[ -z "$MOCK_STARTED" ]] || "$ROOT/mock-server/mock.sh" --port "$MOCK_PORT" down 2>/dev/null
   unlock_all
@@ -203,15 +205,24 @@ write_meta() {
   } >"$RUN_DIR/meta.txt"
 }
 
+# 앱 로그는 나중에 읽으면 Debug, Info 가 빠져 있어 실행하는 동안 받아 둔다. 받는 방법(start_app_log)은 각 스크립트에 있다.
+stop_app_log() {
+  [[ -n "$LOG_PID" ]] || return 0
+  { kill "$LOG_PID" && wait "$LOG_PID"; } 2>/dev/null || true
+  LOG_PID=""
+}
+
 # 테스트를 돌리고 결과를 정리한 뒤 끝낸다. 종료 코드: 0 통과, 1 테스트 실패, 2 환경 오류
 run_and_finish() {
-  local code=0 t line rel=() requests
+  local code=0 t line rel=() started traffic
   pick_port 12100 12199
   # 인자는 절대 경로에 대한 정규식이다. T1 이 T10 을 부르지 않게 끝을 맞춘다
   for t in "${TESTS[@]}"; do
     line="$(sed 's/[][\\.*^$+?(){}|]/\\&/g' <<<"$t")"
     if [[ -d "$t" ]]; then rel+=("^$line/"); else rel+=("^$line\$"); fi
   done
+  started="$(date +%s)"
+  if declare -F start_app_log >/dev/null; then start_app_log; fi
   log "실행: $TARGETS (앱 $APP_ID, 목 서버 $MOCK_PORT)"
   # 뒤에서 돌리고 기다려야 중단 신호를 바로 받는다
   (cd "$E2E_DIR" && PLATFORM="$PLATFORM" DEVICE_ID="$DEVICE_ID" APP_ID="$APP_ID" MOBILECLI_PORT="$PORT" E2E_OUTPUT_DIR="$RUN_DIR" \
@@ -219,18 +230,18 @@ run_and_finish() {
   TEST_PID=$!
   wait "$TEST_PID" || code=1
   TEST_PID=""
+  stop_app_log
+  # 기록을 모으지 못해도 판정은 그대로 한다
+  traffic="$(python3 -I "$E2E_DIR/scripts/logs.py" "$RUN_DIR" "$PLATFORM" "$APP_ID" "$DEVICE_ID" "$started" "$MOCK_ADMIN_URL" 2>"$RUN_DIR/logs-error.log")" \
+    || warn "기록을 모으지 못했습니다(${RUN_DIR#"$ROOT"/}/logs-error.log)."
+  [[ -s "$RUN_DIR/logs-error.log" ]] || rm -f "$RUN_DIR/logs-error.log"
   {
     sed 's/^/- /' "$RUN_DIR/meta.txt"
     echo
     report summary "$RUN_DIR/report.json" 2>&1 || code=2   # 테스트가 돌지 못했거나 기기 통신 오류
-    requests="$(curl -sf "$MOCK_ADMIN_URL/requests?limit=1" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["meta"]["total"])' || echo '?')"
     echo
-    echo "목 서버가 받은 요청: ${requests}건"
-    [[ "$requests" != 0 ]] || echo "경고: 앱이 목 서버를 부르지 않았습니다. 요청이 없는 화면이 아니라면 앱이 다른 서버를 보고 있을 수 있습니다."
-    if [[ $code != 0 && "$requests" != 0 ]]; then
-      echo "최근 요청(!! 는 매칭 실패):"
-      "$ROOT/mock-server/mock.sh" --port "$MOCK_PORT" requests 2>&1 || true
-    fi
+    echo "$traffic"
+    [[ ! -f "$RUN_DIR/timeline.log" ]] || echo "시간순 기록: timeline.log (앱 로그만 app.log, 통신 본문 network.log)"
   } >"$RUN_DIR/summary.md"
   if [[ $code == 2 ]]; then tail -n 15 "$RUN_DIR/console.log" >>"$RUN_DIR/summary.md"; fi
   echo; cat "$RUN_DIR/summary.md"; echo

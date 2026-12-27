@@ -15,6 +15,12 @@ const simctl = (...args: string[]) => run('xcrun', 'simctl', ...args);
 const adb = (...args: string[]) => run('adb', '-s', process.env.ANDROID_SERIAL!, ...args);
 const list = (dir: string) => readdir(dir).catch(() => [] as string[]);
 
+/** 앱이 떠 있는지. 테스트가 끄지 않았는데 꺼졌으면 크래시다. */
+export async function isRunning(os: Os, udid: string, app: string): Promise<boolean> {
+  if (os === 'android') return (await adb('shell', 'pidof', app).catch(() => '')).trim() !== '';
+  return (await simctl('spawn', udid, 'launchctl', 'list')).split('\n').some((l) => /^\d/.test(l) && l.includes(`UIKitApplication:${app}[`));
+}
+
 /** 앱을 끄고 데이터를 지운 뒤 권한을 허용한다. 앱은 띄우지 않는다. */
 export async function prepareApp(os: Os, udid: string, app: string, login: boolean): Promise<void> {
   if (os === 'ios') await prepareIos(udid, app, login);

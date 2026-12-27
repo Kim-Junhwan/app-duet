@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test as base, expect } from '@mobilewright/test';
 import { afterLaunch } from './app.js';
-import { prepareApp, type Os } from './device.js';
+import { isRunning, prepareApp, type Os } from './device.js';
 import { WireMock, type RequestQuery } from './wiremock.js';
 
 const APP_ID = process.env.APP_ID!;
@@ -40,16 +40,26 @@ export const test = base.extend<Fixtures>({
     { auto: true },
   ],
 
-  launch: async ({ os, mock, device, screen }, use) => {
+  launch: async ({ os, mock, device, screen }, use, testInfo) => {
+    let launched = false;
+    // 확인하지 못한 것(기기 통신 오류)은 꺼진 것으로 보지 않는다
+    const noteIfGone = async () => {
+      if (launched && !(await isRunning(os, device.id, APP_ID).catch(() => true))) {
+        testInfo.annotations.push({ type: 'app-gone', description: String(Date.now()) });
+      }
+    };
     await use((states = {}, { login = false, keepData = false } = {}) =>
       test.step('앱 띄우기', async () => {
+        await noteIfGone();
         await mock.reset();
         for (const [scenario, state] of Object.entries(states)) await mock.set(scenario, state);
         if (keepData) await device.terminateApp(APP_ID).catch(() => undefined);
         else await prepareApp(os, device.id, APP_ID, login);
         await device.launchApp(APP_ID);
+        launched = true;
         await afterLaunch(screen, os);
       }));
+    await noteIfGone();
   },
 
   shot: async ({ screen }, use) => {

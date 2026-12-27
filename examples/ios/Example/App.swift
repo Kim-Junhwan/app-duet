@@ -1,7 +1,11 @@
+import OSLog
 import SwiftUI
 
 // 목 서버 주소는 실행 스크립트가 시뮬레이터 전역 설정에 적는다. 시뮬레이터마다 달라 여러 대를 함께 돌릴 수 있다.
 private let server = URL(string: UserDefaults.standard.string(forKey: "MockServerURL") ?? "http://localhost:18080")!
+
+// Logger 로 남긴 것은 e2e 결과의 timeline.log 에 들어간다. print 는 들어가지 않는다.
+private let log = Logger(subsystem: "com.example.multidev", category: "목록")
 
 private struct Item: Decodable, Identifiable {
     let id: Int
@@ -67,6 +71,7 @@ private struct ListScreen: View {
                     items = try await fetch("items")
                     message = "항목이 없습니다"
                 } catch {
+                    log.error("목록을 불러오지 못함: \(error.localizedDescription)")
                     message = "불러오지 못했습니다"
                 }
             }
