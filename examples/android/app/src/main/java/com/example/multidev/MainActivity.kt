@@ -82,11 +82,13 @@ private fun ListScreen(loggedIn: Boolean, onSelect: (Int) -> Unit) {
             message = "불러오지 못했습니다"
         }
     }
-    Text("목록")
-    Text(if (loggedIn) "로그인됨" else "로그인 안 됨", Modifier.testTag("list:login"))
-    if (items.isEmpty()) Text(message, Modifier.testTag("list:message"))
-    items.forEach { item ->
-        TextButton({ onSelect(item.id) }, Modifier.testTag("list:item-${item.id}")) { Text(item.title) }
+    Column(Modifier.fillMaxSize().testTag("list:screen"), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Text("목록")
+        Text(if (loggedIn) "로그인됨" else "로그인 안 됨", Modifier.testTag("list:login"))
+        if (items.isEmpty()) Text(message, Modifier.testTag("list:message"))
+        items.forEach { item ->
+            TextButton({ onSelect(item.id) }, Modifier.testTag("list:item-${item.id}")) { Text(item.title) }
+        }
     }
 }
 
@@ -100,6 +102,8 @@ private fun DetailScreen(id: Int) {
             "불러오지 못했습니다"
         }
     }
-    Text("상세")
-    Text(text, Modifier.testTag("detail:body"), color = Color.Blue)
+    Column(Modifier.fillMaxSize().testTag("detail:screen"), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Text("상세")
+        Text(text, Modifier.testTag("detail:body"), color = Color.Blue)
+    }
 }

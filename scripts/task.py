@@ -2,6 +2,8 @@
 
 사용: scripts/task.sh <명령>
   status                          진행 중인 요청과 다음 할 일
+  show   T<n>                     기록 전부: 판정 이유, 증거, 워커 ID, 워커 작업 폴더
+  screens                         specs/app/screens.md 의 화면 ID 와 식별자 검사
   next                            새 task 에 쓸 번호. 번호는 모든 요청을 통틀어 하나뿐이다
   sync   <요청>                   scenarios/<요청>.md 의 T 와 의존을 beads 에 반영
   brief  T<n>                     워커 지시서만 만들어 본다(시작하지 않음)
@@ -34,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_id  # noqa: E402
 import config  # noqa: E402
+import screens  # noqa: E402
 
 ROOT = config.ROOT
 BEADS = ROOT / ".beads"
@@ -157,6 +160,8 @@ def parse(req):
     if not (ROOT / ref(req)).is_file():
         fail("%s 가 없습니다. defining-user-tasks 스킬로 먼저 작성하세요." % ref(req))
     docs, errors, owner, graph = all_docs(), [], {}, {}
+    known, bad = screens.load()
+    errors += ["%s: %s" % (screens.NAME, e) for e in bad]
     tasks = {}
     for name, (_, blocks) in docs.items():
         for n, title, body in blocks:
@@ -178,6 +183,7 @@ def parse(req):
                 if not title:
                     errors.append("T%d 의 제목이 비었습니다" % n)
                 tasks[n] = (title, deps)
+                errors += ["T%d: %s" % (n, e) for e in screens.check_task(body, known)]
     if not tasks:
         errors.append("'### T<n>. 제목' 형식의 task 가 없습니다")
     for n, (_, deps) in tasks.items():
@@ -239,6 +245,19 @@ def worktree(epic, os_name):
     return found[-1] if found else None
 
 
+def tree_path(epic, os_name):
+    """워커 worktree 의 폴더. 판정할 때 test-*.sh --app-dir 로 준다."""
+    tree = worktree(epic, os_name) if epic else None
+    return tree.split("::", 1)[1] if tree and "::" in tree else None
+
+
+def last_note(issue, os_name):
+    """지금 판정값의 이유나 증거."""
+    head = "[%s %s] " % (os_name, result_of(issue, os_name))
+    found = [x[len(head):] for x in issue.get("notes", "").splitlines() if x.startswith(head)]
+    return found[-1] if found else ""
+
+
 def tell(issue, os_name, subject, body):
     d = workers(issue).get(os_name)
     if not d:
@@ -259,12 +278,19 @@ def write_briefs(cfg, issue):
                        for n, title, _ in blocks)
     names = dict.fromkeys(re.findall(r"specs/[^\s`),]+\.md", body + "\n" + intro))
     specs = [str(ROOT / x) for x in names if (ROOT / x).is_file()]
+    known, _ = screens.load()
+    parts = [known[n]["text"].replace("## ", "### ", 1) for n in screens.used(body)[0] if n in known]
+    needs = (ROOT / "docs" / "app-requirements.md").read_text(encoding="utf-8")
+    needs = re.split(r"^## 확인", needs.split("\n", 1)[1], flags=re.M)[0].strip()
+    needs = needs.replace("`examples/", "`%s/examples/" % ROOT)  # 워커는 앱 저장소에서 읽는다
     WORK.mkdir(exist_ok=True)
     out = {}
     for o in OSES:
         values = {"OS_NAME": OS_NAMES[o], "T": t, "TITLE": issue["title"], "TASK": body,
                   "CONTEXT": intro + "\n\n### 이 요청의 task 목록\n\n" + others,
                   "SPECS": ", ".join(specs) or "없음(위 내용이 전부다)",
+                  "SCREENS": "\n\n".join(parts) or "이 task 가 쓰는 화면으로 적힌 것이 없다.",
+                  "REQUIREMENTS": re.sub(r"^## ", "### ", needs, flags=re.M),
                   "BASE_BRANCH": cfg[o]["base_branch"], "PORT": str(cfg[o]["port"]),
                   "MOCK": '"%s"' % (ROOT / "mock-server" / "mock.sh")}
 
@@ -312,7 +338,7 @@ def need_config():
 
 def fill_app_ids(cfg, epic):
     """프로젝트가 나중에 만들어지는 경우를 위해, 비어 있는 앱 ID 를 워커 worktree 와 앱 저장소에서 찾는다."""
-    trees = {o: [Path(t.split("::", 1)[1])] for o in OSES for t in [worktree(epic, o)] if t and "::" in t}
+    trees = {o: [Path(t)] for o in OSES for t in [tree_path(epic, o)] if t}
     for o, state, text in app_id.fill(cfg, trees):
         if state == "ok":
             print("[task] %s 앱 ID 를 찾아 저장했습니다: %s" % (OS_NAMES[o], text))
@@ -427,7 +453,13 @@ def cmd_start(a):
         bd("update", i["id"], "--status", "in_progress")
         print("[task] %s 관찰 시작: %s\n[task] 리더가 두 OS 에서 직접 실행해 result 로 기록하세요." % (a.t, i["title"]))
         return
-    # 상태를 바꾸기 전에 설정과 지시서를 먼저 확인한다
+    # 상태를 바꾸기 전에 문서, 설정, 지시서를 먼저 확인한다
+    parse(req_of(i))
+    body = next((b for n, _, b in read_doc(req_of(i))[1] if n == tnum(i)), "")
+    open_items = screens.undecided(body)
+    if open_items:
+        fail("%s 의 사양에 '확인 필요' 가 남아 있습니다: %s\n사용자에게 묻고 사양에 반영한 뒤 시작하세요. 기다리는 동안은 hold 로 막습니다."
+             % (a.t, ", ".join(open_items)))
     cfg = need_config()
     fill_app_ids(cfg, epic_of(issues, req_of(i)))
     briefs = write_briefs(cfg, i)
@@ -572,6 +604,13 @@ def show(only=None):
         held = [i for i in ts if i["status"] == "blocked"]
         for i in active:
             print("  진행 중: %s [%s]" % (i["title"], results_text(i)))
+            for o in OSES:
+                text = last_note(i, o)
+                if text:
+                    print("    %s %s: %s" % (o, result_of(i, o), text[:200]))
+                if result_of(i, o) != "pass" and tree_path(e, o):
+                    print("    %s 판정할 앱: --app-dir %s" % (o, tree_path(e, o)))
+            print("    자세히: scripts/task.sh show %s" % tname(i))
         nexts = [i for i in ts if i["status"] == "open" and i["id"] in ready]
         if nexts and not active:
             print("  다음: %s" % nexts[0]["title"])
@@ -581,6 +620,24 @@ def show(only=None):
             print("  사용자 결정 대기: " + ", ".join(i["title"] for i in held))
         if ts and done == len(ts):
             print("  모두 닫힘. 다음: scripts/task.sh finish %s" % req)
+
+
+def cmd_show(a):
+    issues, i = find(a.t)
+    epic = epic_of(issues, req_of(i))
+    print("%s\n상태: %s [%s]\n문서: %s" % (i["title"], i["status"], results_text(i), ref(req_of(i))))
+    for o in OSES:
+        print("%s: 워커 %s, 작업 폴더 %s" % (OS_NAMES[o], workers(i).get(o, "없음"), tree_path(epic, o) or "없음"))
+    print("기록:\n" + (i.get("notes") or "없음").strip())
+
+
+def cmd_screens(a):
+    known, errors = screens.load()
+    if errors:
+        fail("%s:\n  - %s" % (screens.NAME, "\n  - ".join(errors)))
+    print("화면 %d개, 식별자 %d개. 겹침 없음." % (len(known), sum(len(s["ids"]) for s in known.values())))
+    for name, s in known.items():
+        print("- %s: %s | %s | %s" % (name, *(screens.field(s["text"], f) for f in screens.FIELDS)))
 
 
 def cmd_status(a):
@@ -613,7 +670,8 @@ def main():
         c.add_argument("req", type=req)
         c.set_defaults(fn=fn)
     sub.add_parser("next").set_defaults(fn=cmd_next)
-    for name, fn, text in (("start", cmd_start, 0), ("close", cmd_close, 0), ("result", cmd_result, 0),
+    sub.add_parser("screens").set_defaults(fn=cmd_screens)
+    for name, fn, text in (("start", cmd_start, 0), ("show", cmd_show, 0), ("close", cmd_close, 0), ("result", cmd_result, 0),
                            ("brief", cmd_brief, 0), ("restart", cmd_restart, 0), ("resend", cmd_resend, 0),
                            ("hold", cmd_hold, 1), ("unhold", cmd_unhold, 1), ("reopen", cmd_reopen, 1),
                            ("drop", cmd_drop, 1)):
@@ -631,9 +689,9 @@ def main():
             c.add_argument("--note")
         c.set_defaults(fn=fn)
     a = p.parse_args()
-    if a.cmd != "next" and not shutil.which("bd"):
+    if a.cmd not in ("next", "screens") and not shutil.which("bd"):
         fail("beads(bd)가 없습니다. scripts/init.sh --install 로 설치하세요.")
-    if a.cmd not in ("status", "sync", "next") and not initialized():
+    if a.cmd not in ("status", "sync", "next", "screens") and not initialized():
         fail("등록된 task 가 없습니다. sync 를 먼저 실행하세요.")
     a.fn(a)
 

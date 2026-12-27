@@ -35,6 +35,13 @@ struct ExampleApp: App {
     }
 }
 
+private extension View {
+    /// 화면 확인용 식별자. contain 이 없으면 안쪽 요소의 식별자를 덮어쓴다.
+    func screenID(_ id: String) -> some View {
+        accessibilityElement(children: .contain).accessibilityIdentifier(id)
+    }
+}
+
 private struct ListScreen: View {
     @State private var items: [Item] = []
     @State private var message = "불러오는 중"
@@ -53,6 +60,7 @@ private struct ListScreen: View {
                 }
                 Spacer()
             }
+            .screenID("list:screen")
             .navigationTitle("목록")
             .task {
                 do {
@@ -74,6 +82,7 @@ private struct DetailScreen: View {
         Text(text)
             .foregroundStyle(.blue)
             .accessibilityIdentifier("detail:body")
+            .screenID("detail:screen")
             .navigationTitle("상세")
             .task {
                 do {

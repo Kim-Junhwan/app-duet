@@ -25,9 +25,10 @@ e2e 는 앱을 목 서버에 붙여 실행하고 화면 요소를 이름으로 �
 
 ## 3. 화면 요소 식별자
 
-형식은 `화면:요소` 이고 **두 OS 가 같은 이름**을 쓴다. 테스트 파일 하나를 함께 쓰기 때문이다. 예: `aScreen:submit`, 목록은 `aList:item-<id>`.
+형식은 `화면:요소` 이고 **두 OS 가 같은 이름**을 쓴다. 테스트 파일 하나를 함께 쓰기 때문이다. 이름은 오케스트레이션 저장소의 `specs/app/screens.md` 에서 정한다. 예: `aScreen:submit`, 목록은 `aList:item-<id>`, 화면 전체는 `aScreen:screen`.
 
 - **SwiftUI:** `.accessibilityIdentifier("aScreen:submit")`
+- **SwiftUI 화면 전체:** `.accessibilityElement(children: .contain).accessibilityIdentifier("aScreen:screen")`. `contain` 이 없으면 안쪽 요소의 식별자를 덮어쓴다.
 - **UIKit:** `view.accessibilityIdentifier = "aScreen:submit"`
 - **Compose:** `Modifier.testTag("aScreen:submit")`. 화면의 가장 바깥에 `Modifier.semantics { testTagsAsResourceId = true }` 가 있어야 밖에서 보인다. 다이얼로그와 바텀시트는 별도 창이라 그 안에도 따로 넣는다.
 

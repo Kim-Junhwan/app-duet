@@ -3,9 +3,12 @@ import { test, expect } from '../_common/fixtures.js';
 
 test('목록이 보이고 항목을 누르면 상세가 열린다', async ({ screen, launch, expectRequest, manual }) => {
   await launch();
+  await expect(screen.getByTestId('list:screen')).toBeVisible();
   await expect(screen.getByText('첫 번째 항목')).toBeVisible();
   await expect(screen.getByTestId('list:login')).toHaveText('로그인 안 됨');
   await expectRequest({ method: 'GET', path: '/items/1' }, () => screen.getByTestId('list:item-1').tap(), 1);
+  await expect(screen.getByTestId('detail:screen')).toBeVisible();
+  await expect(screen.getByTestId('list:screen')).toBeHidden();
   await expect(screen.getByTestId('detail:body')).toHaveText('첫 번째 항목의 설명');
   await manual('설명 글자가 파란색이다');
 });

@@ -8,7 +8,7 @@ description: Use when tasks already exist in scenarios/ — registering them, st
 ## 핵심
 
 - 내용의 정본은 `scenarios/<요청>.md`, 순서와 상태의 정본은 beads 다.
-- 상태 변경과 워커 시작은 **`scripts/task.sh` 로만** 한다. `bd` 수정 명령과 `orca orchestration worker-start` 는 권한과 훅이 막는다. 조회는 된다.
+- 상태 변경과 워커 시작은 **`scripts/task.sh` 로만** 한다. `bd` 수정 명령과 `orca orchestration worker-start` 는 권한과 훅이 막는다. 조회도 `status` 와 `show` 로 한다.
 - T 하나는 두 OS 가 모두 `pass` 일 때만 닫힌다. 앞 T 가 닫히기 전에는 어느 OS 도 다음 T 로 가지 않는다.
 - beads 는 이 컴퓨터에만 있다(git 제외). 리더만 쓴다.
 
@@ -18,6 +18,7 @@ task 를 새로 정의하거나 고치는 일은 `defining-user-tasks` 스킬을
 
 ```bash
 scripts/task.sh status                    # 세션을 시작하거나 이어받을 때
+scripts/task.sh show T1                   # 판정 이유, 증거, 워커 ID, 워커 작업 폴더
 scripts/task.sh sync a-feature            # scenarios/a-feature.md 를 쓰거나 고친 뒤
 scripts/task.sh start T1                  # 지시서를 만들어 두 OS 워커에게 보낸다
 scripts/task.sh result T1 ios pass --evidence reports/a-feature/ios-T1.png
@@ -27,7 +28,7 @@ scripts/task.sh finish a-feature          # 모든 T 가 닫힌 뒤
 ```
 
 1. **start** 한 뒤 턴을 끝낸다. 워커를 지켜보거나 주기적으로 조회하지 않는다. 보고나 질문이 오면 Orca 가 깨운다.
-2. 두 워커가 모두 보고하면 리더가 **직접 앱을 실행해** 판정하고 OS 별로 **result** 를 바로 기록한다. 워커의 보고나 빌드 성공은 판정이 아니다.
+2. 두 워커가 모두 보고하면 리더가 **직접 앱을 실행해** 판정한다. `status` 에 나오는 워커 작업 폴더를 `e2e/scripts/test-<os>.sh T1 --app-dir <폴더>` 로 준다. 빠뜨리면 구현 전 앱을 판정하게 된다. 결과는 OS 별로 **result** 로 바로 기록한다. 워커의 보고나 빌드 성공은 판정이 아니다.
 3. `fail` 은 그 OS 워커에게 기대 결과와 본 것이 자동으로 전달된다. `pass` 인 OS 는 기다린다. 그사이 기다리던 OS 의 빌드가 바뀌면 다시 판정한다.
 4. 두 OS 가 `pass` 면 **close** 한다. 다음 T 는 같은 worktree 에서 새 워커가 이어 간다.
 5. 상태는 모두 beads 에 있으므로 T 를 닫은 뒤 `/clear` 해도 된다. 대화가 길면 사용자에게 권한다.
@@ -44,7 +45,7 @@ scripts/task.sh finish a-feature          # 모든 T 가 닫힌 뒤
 | 권한 승인 대기 | 사람만 허용할 수 있다. 사용자에게 알린다 |
 | 완료 보고 | 다른 OS 도 보고했는지 보고, 모두 왔으면 판정한다 |
 
-워커 ID 는 `bd show <id>` 의 notes 에 `[워커 ios]` 로 남아 있다.
+워커 ID 는 `scripts/task.sh show T<n>` 에 나온다.
 
 ## 판정 값
 
@@ -52,7 +53,7 @@ scripts/task.sh finish a-feature          # 모든 T 가 닫힌 뒤
 |---|---|---|
 | `pass` | 직접 실행한 결과가 기대 결과와 같다 | `--evidence` 결과 파일 |
 | `fail` | 앱 동작이 기대 결과와 다르다 | `--note` 본 것. 원인 추정은 적지 않는다 |
-| `blocked` | 전제를 만들 수 없다(목 응답, 계정) | `--note` 없는 것 |
+| `blocked` | 전제를 만들 수 없거나(목 응답, 계정) 그 OS 를 실행할 수 없다(에뮬레이터 없음, 종료 코드 2) | `--note` 없는 것과 필요한 것 |
 
 테스트 자체의 결함으로 실패했으면 기록하지 않고 테스트를 고쳐 두 OS 모두 다시 실행한다.
 
@@ -63,6 +64,7 @@ scripts/task.sh finish a-feature          # 모든 T 가 닫힌 뒤
 | 사용자 결정이 필요하다 | `hold` 로 질문을 남기고 묻는다. 답을 받으면 문서에 반영하고 `unhold`. 이어서 `start` 하면 새 워커가 고친 내용으로 시작한다 |
 | `start` 가 앞 task 때문에 거부된다 | 앞 T 를 통과시킨다. 진행하려고 문서의 의존을 지우지 않는다 |
 | 워커 시작에 실패했거나 워커가 죽었다 | 출력에서 원인을 확인하고 `restart T<n> <os>`. 세 번 실패하면 멈추고 사용자에게 알린다. 응답이 없다는 것만으로 죽었다고 보지 않는다 |
+| 한 OS 를 실행할 수 없다 | 되는 OS 만 판정하고, 안 되는 OS 는 `blocked` 로 남긴 뒤 필요한 설치를 사용자에게 알린다. T 는 진행 중으로 두고 다음 T 로 가지 않는다. 환경이 갖춰지면 다시 실행해 `result` 를 새로 기록한다. `start` 를 다시 할 필요는 없다 |
 | `close` 가 거부된다 | 빠진 OS 를 판정한다. 보지 않은 결과를 `pass` 로 적지 않는다 |
 | 닫힌 T 에서 문제가 나왔다 | `reopen` 으로 이유를 남긴다. 진행 중이던 T 는 멈춘다 |
 | 문서에서 T 를 지웠다 | 사용자가 정한 것만 `drop` 으로 제외한다 |
