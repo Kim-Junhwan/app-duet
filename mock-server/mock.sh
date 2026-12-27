@@ -20,7 +20,7 @@ ROOT_DIR="${MOCK_ROOT:-$DIR/wiremock}"   # MOCK_ROOT 는 e2e 스크립트가 예
 VERSIONS_FILE="$DIR/versions.properties"
 TOOLS_DIR="$DIR/../.tools/wiremock"
 RUN_BASE="${TMPDIR:-/tmp}"
-RUN_BASE="${RUN_BASE%/}/multidev-wiremock"
+RUN_BASE="${RUN_BASE%/}/app-duet-wiremock"
 PORT="${MOCK_PORT:-28080}"
 if [[ "${1:-}" == --port ]]; then
   [[ $# -ge 2 ]] || { echo "[mock] --port 뒤에 포트를 주세요" >&2; exit 1; }

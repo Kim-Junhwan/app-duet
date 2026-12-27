@@ -5,7 +5,7 @@ import SwiftUI
 private let server = URL(string: UserDefaults.standard.string(forKey: "MockServerURL") ?? "http://localhost:18080")!
 
 // Logger 로 남긴 것은 e2e 결과의 timeline.log 에 들어간다. print 는 들어가지 않는다.
-private let log = Logger(subsystem: "com.example.multidev", category: "목록")
+private let log = Logger(subsystem: "com.example.appduet", category: "목록")
 
 private struct Item: Decodable, Identifiable {
     let id: Int

@@ -5,10 +5,10 @@ plugins {
 }
 
 android {
-    namespace = "com.example.multidev"
+    namespace = "com.example.appduet"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.example.multidev"
+        applicationId = "com.example.appduet"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

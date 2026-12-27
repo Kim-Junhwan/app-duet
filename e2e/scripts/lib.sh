@@ -6,7 +6,7 @@ set -euo pipefail
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$E2E_DIR/.." && pwd)"
 RUNS="$ROOT/reports/runs"
-LOCKS="${TMPDIR:-/tmp}"; LOCKS="${LOCKS%/}/multidev-e2e"
+LOCKS="${TMPDIR:-/tmp}"; LOCKS="${LOCKS%/}/app-duet-e2e"
 APP_MOCK_PORT=18080                 # Android 앱이 보는 포트. adb reverse 로 실제 목 서버에 잇는다
 export MOBILEWRIGHT_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
 HELD=()

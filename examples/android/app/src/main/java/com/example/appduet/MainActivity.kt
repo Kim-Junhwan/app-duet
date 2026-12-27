@@ -1,4 +1,4 @@
-package com.example.multidev
+package com.example.appduet
 
 import android.content.Context
 import android.os.Bundle
