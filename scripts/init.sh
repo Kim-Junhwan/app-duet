@@ -60,9 +60,11 @@ check() {
   else miss "Mobilewright" "scripts/init.sh --install (또는 cd e2e && npm ci)"; fi
 
   echo "iOS"
-  if v="$(xcodebuild -version 2>/dev/null | head -1)"; then
-    ok "$v"
-    xcrun simctl list runtimes 2>/dev/null | grep -q '^iOS' && ok "iOS 시뮬레이터 런타임" \
+  # 파이프로 앞부분만 읽으면 앞 명령이 SIGPIPE 로 실패한 것처럼 보일 때가 있어, 출력을 다 받은 뒤 본다
+  if v="$(xcodebuild -version 2>/dev/null)"; then
+    ok "${v%%$'\n'*}"
+    v="$(xcrun simctl list runtimes 2>/dev/null)"
+    grep -q '^iOS' <<<"$v" && ok "iOS 시뮬레이터 런타임" \
       || miss "iOS 시뮬레이터 런타임" "xcodebuild -downloadPlatform iOS"
   else
     miss "Xcode" "App Store 에서 설치 후: sudo xcode-select -s /Applications/Xcode.app"
@@ -106,7 +108,7 @@ check() {
     while IFS=$'\t' read -r state text; do
       case "$state" in
         ok) ok "$text" ;;
-        found) opt "$text (아직 저장 안 됨)" "scripts/init.sh --install 로 저장" ;;
+        found) opt "$text (아직 저장 안 됨)" "task.sh start 때 자동으로 저장. 지금 저장하려면 scripts/init.sh --install" ;;
         wait) wait_ "$text. 프로젝트를 만든 뒤 자동으로 가져옵니다." ;;
         *) miss "${text:-앱 ID 를 읽지 못함}" "config.local.json 을 고치세요." ;;
       esac

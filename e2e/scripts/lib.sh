@@ -12,6 +12,7 @@ export MOBILEWRIGHT_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
 HELD=()
 MOCK_STARTED=""
 TEST_PID=""
+RUN_DIR=""
 # 사용자가 주는 값은 옵션으로만 받는다. 셸에 남은 같은 이름의 환경변수가 조용히 적용되지 않게 비운다
 APP_DIR="" DEVICE="" MOCK_PORT="" BUILD=1 WINDOW=1 WAIT=1800
 export RETRY=0
@@ -20,7 +21,12 @@ unset MOCK_ROOT ANDROID_SERIAL
 log()  { echo "[e2e $PLATFORM] $*"; }
 warn() { log "경고: $*" >&2; }
 # 종료 코드 2 는 앱 판정이 아니라 환경 문제라는 뜻이다. 테스트 실패는 1 이다.
-fail() { log "환경 오류: $*" >&2; exit 2; }
+fail() {
+  log "환경 오류: $*" >&2
+  # 테스트까지 가지 못한 실행도 결과 폴더에 이유를 남긴다
+  [[ -z "$RUN_DIR" || ! -d "$RUN_DIR" ]] || printf '환경 오류(앱 판정 아님): %s\n' "$*" >"$RUN_DIR/summary.md"
+  exit 2
+}
 prop() { sed -n "s/^$1=//p" "$E2E_DIR/versions.properties" | head -1; }
 report() { python3 -I "$E2E_DIR/scripts/report.py" "$@"; }
 

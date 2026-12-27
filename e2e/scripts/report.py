@@ -1,8 +1,9 @@
 """Mobilewright 결과(report.json)를 읽는다.
 
-  report.py summary <report.json>   통과, 실패와 이유, 사람이 볼 항목. 테스트가 돌지 못했거나 통신 오류뿐이면 종료 코드 2
+  report.py summary <report.json>   실패한 순간의 화면을 screen/ 에 꺼내고, 통과, 실패와 이유, 사람이 볼 항목. 테스트가 돌지 못했거나 통신 오류뿐이면 종료 코드 2
   report.py failed <report.json>    실패한 테스트 파일의 절대 경로
 """
+import base64
 import json
 import re
 import sys
@@ -37,6 +38,22 @@ def tool_error(t):
     return any(TOOL_ERROR.search((first_lines(e, 1) or [""])[0]) for e in errors)
 
 
+def save_screens(t, title, folder):
+    """실패한 순간의 화면. Mobilewright 는 report.json 안에 넣어 두어 바로 볼 수 없다."""
+    name = re.sub(r"[^\w]+", "-", title).strip("-")
+    images = [a for a in t["results"][-1].get("attachments", [])
+              if a.get("contentType", "").startswith("image/") and (a.get("body") or a.get("path"))]
+    for n, a in enumerate(images, 1):
+        try:
+            data = base64.b64decode(a["body"]) if a.get("body") else Path(a["path"]).read_bytes()
+        except (OSError, ValueError):
+            continue
+        folder.mkdir(exist_ok=True)
+        out = folder / ("%s-실패%s.png" % (name, "" if n == 1 else "-%d" % n))
+        out.write_bytes(data)
+        yield "%s/%s" % (folder.name, out.name)
+
+
 def main():
     command, path = sys.argv[1], Path(sys.argv[2])
     try:
@@ -60,6 +77,8 @@ def main():
             for e in t["results"][-1].get("errors", [])[:2]:
                 for line in first_lines(e, 5):
                     print("    " + line)
+            for image in save_screens(t, title, path.parent / "screen"):
+                print("    실패한 화면: " + image)
         for a in t.get("annotations", []):
             if a["type"] == "manual":
                 print("    눈으로 확인: " + a["description"])

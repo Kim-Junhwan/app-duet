@@ -147,7 +147,10 @@ case "${1:-}" in
     [[ $# -eq 3 ]] || fail "사용: mock.sh set <시나리오> <상태>"
     [[ "$2$3" =~ ^[A-Za-z0-9._-]+$ ]] || fail "이름과 상태는 영문, 숫자, . _ - 만 씁니다."
     require_server
-    curl -sf -X PUT "$ADMIN/scenarios/$2/state" -d "{\"state\":\"$3\"}" >/dev/null \
+    # WireMock 은 본문으로 준 Started 를 거부하는 경우가 있다. 본문 없이 보내면 처음 상태가 된다
+    body=(-d "{\"state\":\"$3\"}")
+    [[ "$3" != Started ]] || body=()
+    curl -sf -X PUT "$ADMIN/scenarios/$2/state" ${body[@]+"${body[@]}"} >/dev/null \
       || fail "상태를 바꾸지 못했습니다. mock.sh scenarios 로 이름과 상태를 확인하세요."
     log "$2 → $3" ;;
   scenarios)

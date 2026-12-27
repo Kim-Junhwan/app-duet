@@ -34,13 +34,13 @@ avd_serial() {
   ps -axo command= | awk -v avd="$1" '/qemu-system/ {
     a = p = ""
     for (i = 1; i < NF; i++) { if ($i == "-avd") a = $(i + 1); if ($i == "-port") p = $(i + 1) }
-    if (a == avd && p != "") { print "emulator-" p; exit } }'
+    if (a == avd && p != "") found = "emulator-" p } END { print found }'
 }
 serial_avd() {
   ps -axo command= | awk -v port="${1#emulator-}" '/qemu-system/ {
     a = p = ""
     for (i = 1; i < NF; i++) { if ($i == "-avd") a = $(i + 1); if ($i == "-port") p = $(i + 1) }
-    if (p == port) { print a; exit } }'
+    if (p == port) found = a } END { print found }'
 }
 
 create_avd() {
@@ -56,9 +56,10 @@ create_avd() {
 }
 
 start_emulator() {
-  local port devices pid waited=0 opts=(-no-snapshot -no-audio -no-boot-anim)
+  local port devices avds pid waited=0 opts=(-no-snapshot -no-audio -no-boot-anim)
   [[ -x "$ANDROID_HOME/emulator/emulator" ]] || fail "Android 에뮬레이터가 없습니다. Android Studio → SDK Manager 에서 설치하세요."
-  "$ANDROID_HOME/emulator/emulator" -list-avds 2>/dev/null | grep -qx "$AVD" || create_avd
+  avds="$("$ANDROID_HOME/emulator/emulator" -list-avds 2>/dev/null)"
+  grep -qx "$AVD" <<<"$avds" || create_avd
   [[ $WINDOW == 1 ]] || opts+=(-no-window)
   devices="$(adb devices)"
   for ((port = 5554; port <= 5680; port += 2)); do
