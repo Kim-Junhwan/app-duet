@@ -115,6 +115,6 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 | `.beads/` | task 순서·상태 DB(beads). 컴퓨터마다 따로이며 git 제외. `task.sh sync` 가 만든다 |
 | `.claude/skills/` | 리더용 스킬: 사양과 화면 식별자, task 정의, task 추적·판정, 목 서버 |
 
-## 미정 (사용자 결정 필요)
+## 커밋
 
-- 커밋 메시지의 `Co-Authored-By` 트레일러 허용 여부
+- 커밋 메시지에 `Co-Authored-By` 트레일러를 남긴다.
