@@ -13,6 +13,7 @@ HELD=()
 MOCK_STARTED=""
 TEST_PID=""
 LOG_PID=""
+NET_PID=""
 RUN_DIR=""
 # 사용자가 주는 값은 옵션으로만 받는다. 셸에 남은 같은 이름의 환경변수가 조용히 적용되지 않게 비운다
 APP_DIR="" DEVICE="" MOCK_PORT="" BUILD=1 WINDOW=1 WAIT=1800
@@ -171,7 +172,7 @@ on_exit() {
   set +e
   # 테스트가 도는 중에 멈췄으면 함께 끝낸다
   [[ -z "$TEST_PID" ]] || { kill "$TEST_PID" && wait "$TEST_PID"; } 2>/dev/null
-  stop_app_log
+  stop_app_log; stop_net_watch
   declare -F device_cleanup >/dev/null && device_cleanup
   [[ -z "$MOCK_STARTED" ]] || "$ROOT/mock-server/mock.sh" --port "$MOCK_PORT" down 2>/dev/null
   unlock_all
@@ -212,9 +213,21 @@ stop_app_log() {
   LOG_PID=""
 }
 
+# 앱이 목 서버 말고 어디에 연결하는지 기록한다. 인자: 기기, iOS 는 X.app 이름, Android 는 앱 ID
+start_net_watch() {
+  python3 -I "$E2E_DIR/scripts/netwatch.py" "$PLATFORM" "$1" "$2" "$RUN_DIR/connections.jsonl" >"$RUN_DIR/netwatch-error.log" 2>&1 &
+  NET_PID=$!
+}
+stop_net_watch() {
+  [[ -n "$NET_PID" ]] || return 0
+  { kill "$NET_PID" && wait "$NET_PID"; } 2>/dev/null || true
+  NET_PID=""
+  [[ -s "$RUN_DIR/netwatch-error.log" ]] || rm -f "$RUN_DIR/netwatch-error.log"
+}
+
 # 테스트를 돌리고 결과를 정리한 뒤 끝낸다. 종료 코드: 0 통과, 1 테스트 실패, 2 환경 오류
 run_and_finish() {
-  local code=0 t line rel=() started traffic
+  local code=0 t line rel=() started traffic logs=0 app
   pick_port 12100 12199
   # 인자는 절대 경로에 대한 정규식이다. T1 이 T10 을 부르지 않게 끝을 맞춘다
   for t in "${TESTS[@]}"; do
@@ -223,6 +236,10 @@ run_and_finish() {
   done
   started="$(date +%s)"
   if declare -F start_app_log >/dev/null; then start_app_log; fi
+  if [[ "$PLATFORM" == ios ]]; then
+    app="$(basename "$(xcrun simctl get_app_container "$DEVICE_ID" "$APP_ID" app 2>/dev/null)")"
+    start_net_watch "$DEVICE_ID" "$app"
+  else start_net_watch "$ANDROID_SERIAL" "$APP_ID"; fi
   log "실행: $TARGETS (앱 $APP_ID, 목 서버 $MOCK_PORT)"
   # 뒤에서 돌리고 기다려야 중단 신호를 바로 받는다
   (cd "$E2E_DIR" && PLATFORM="$PLATFORM" DEVICE_ID="$DEVICE_ID" APP_ID="$APP_ID" MOBILECLI_PORT="$PORT" E2E_OUTPUT_DIR="$RUN_DIR" \
@@ -230,10 +247,12 @@ run_and_finish() {
   TEST_PID=$!
   wait "$TEST_PID" || code=1
   TEST_PID=""
-  stop_app_log
+  stop_app_log; stop_net_watch
   # 기록을 모으지 못해도 판정은 그대로 한다
-  traffic="$(python3 -I "$E2E_DIR/scripts/logs.py" "$RUN_DIR" "$PLATFORM" "$APP_ID" "$DEVICE_ID" "$started" "$MOCK_ADMIN_URL" 2>"$RUN_DIR/logs-error.log")" \
-    || warn "기록을 모으지 못했습니다(${RUN_DIR#"$ROOT"/}/logs-error.log)."
+  traffic="$(python3 -I "$E2E_DIR/scripts/logs.py" "$RUN_DIR" "$PLATFORM" "$APP_ID" "$DEVICE_ID" "$started" "$MOCK_ADMIN_URL" "$REAL_SERVERS" 2>"$RUN_DIR/logs-error.log")" || logs=$?
+  # 3: 앱이 운영이나 개발 서버에 연결했다. 테스트가 통과했어도 실패다
+  if [[ $logs == 3 ]]; then code=1
+  elif [[ $logs != 0 ]]; then warn "기록을 모으지 못했습니다(${RUN_DIR#"$ROOT"/}/logs-error.log)."; fi
   [[ -s "$RUN_DIR/logs-error.log" ]] || rm -f "$RUN_DIR/logs-error.log"
   {
     sed 's/^/- /' "$RUN_DIR/meta.txt"

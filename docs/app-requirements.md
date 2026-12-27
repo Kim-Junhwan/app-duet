@@ -27,6 +27,8 @@ e2e 는 앱을 목 서버에 붙여 실행하고 화면 요소를 이름으로 �
 - **iOS:** `UserDefaults.standard.string(forKey: "MockServerURL")`. 값이 없으면 `http://localhost:18080`. 실행 스크립트가 시뮬레이터 전역 설정에 적으므로 앱 데이터를 지워도 남고, 시뮬레이터마다 다른 목 서버를 쓸 수 있다.
 - **Android:** `http://localhost:18080` 고정. 실행 스크립트가 `adb reverse` 로 이 포트를 목 서버에 잇는다.
 
+테스트하는 동안 앱이 연결한 곳을 기록하고, 운영이나 개발 서버(`config.local.json` 의 `real_servers`)가 있으면 테스트가 통과했어도 실패로 처리한다. 코드에 박힌 주소와 웹뷰가 여는 주소도 확인한다.
+
 주소를 앱 시작 때 읽어야 한다. 빌드할 때 박아 넣으면 iOS 를 여러 대로 나눠 돌릴 수 없다.
 
 ## 2. 로컬 http 허용

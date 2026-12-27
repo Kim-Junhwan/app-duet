@@ -12,6 +12,7 @@
     "worker_mock_port": 28082,
     "variant": "debug"
   },
+  "real_servers": [],
   "worker_agent": "claude",
   "worktree_root": "~/orca/workspaces"
 }

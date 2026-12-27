@@ -1,10 +1,11 @@
 """한 실행의 기록을 모아 시간순으로 합친다.
 
-  logs.py <결과 폴더> <ios|android> <앱 ID> <기기 ID> <시작 시각(초)> <목 서버 관리 주소>
+  logs.py <결과 폴더> <ios|android> <앱 ID> <기기 ID> <시작 시각(초)> <목 서버 관리 주소> <실제 서버 목록>
 
-읽는 것: events.jsonl(테스트 단계), app.ndjson(앱 로그), 목 서버 요청 기록, macOS 크래시 보고서
+읽는 것: events.jsonl(테스트 단계), app.ndjson(앱 로그), connections.jsonl(앱이 연결한 주소), 목 서버 요청 기록, macOS 크래시 보고서
 만드는 것: timeline.log(모두 합친 것), app.log, network.log, crash/, logs.json(report.py 가 읽는다)
-출력: summary.md 에 넣을 통신 요약
+실제 서버 목록: 빈칸으로 나눈 도메인이나 IP. 정하지 않았으면 "-"
+출력: summary.md 에 넣을 통신 요약. 앱이 실제 서버에 연결했으면 종료 코드 3
 시각은 모두 이 Mac 의 시계다.
 """
 import json
@@ -15,6 +16,9 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import netwatch  # noqa: E402
 
 REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
 CRASH_WAIT = 20   # macOS 는 크래시 뒤 몇 초 지나서 보고서를 쓴다
@@ -98,6 +102,40 @@ def network(run, admin, since):
     return items
 
 
+def connections(run, servers):
+    """목 서버 말고 연결한 곳. (timeline 항목, 실제 서버에 연결했는지)"""
+    raw = run / "connections.jsonl"
+    rows = list(json_lines(raw))
+    if raw.is_file():
+        raw.unlink()
+    if not rows:
+        print("외부 연결: 확인하지 못했습니다(앱의 연결이 하나도 기록되지 않음).")
+        return [], False
+    hosts = [] if servers == "-" else servers.split()
+    found, missing = netwatch.classify(rows, hosts)
+    items, real, other = [], {}, {}
+    for c in found:
+        where = "%s:%d (%s, %s)" % (c["ip"], c["port"], c["proto"], c["who"])
+        items.append((c["at"], "연결", ("실제 서버 %s " % c["host"] if c["host"] else "외부 ") + where))
+        (real if c["host"] else other).setdefault((c["host"] or "") + " " + where, clock(c["at"]))
+    for text, at in real.items():
+        print("실제 서버 연결: %s, 처음 본 시각 %s" % (text, at))
+    if real:
+        print("목 빌드가 운영이나 개발 서버를 불렀습니다. 테스트가 통과했어도 실패입니다.")
+    for text, at in list(other.items())[:10]:
+        print("외부 연결:%s, 처음 본 시각 %s" % (text, at))
+    if len(other) > 10:
+        print("외부 연결: 그 밖에 %d곳(timeline.log)" % (len(other) - 10))
+    if other:
+        print("지도나 푸시 같은 외부 라이브러리일 수 있습니다." + (
+            " 실제 서버 목록이 없어 구분하지 못했습니다: scripts/init.sh --set real_servers=<도메인>" if servers == "-" else ""))
+    if not found:
+        print("외부 연결: 없음. 목 서버에만 연결했습니다.")
+    if missing:
+        print("주의: 실제 서버 목록의 %s 를 IP 로 바꾸지 못해 비교하지 못했습니다." % ", ".join(missing))
+    return items, bool(real)
+
+
 def crash_reports(app, device, since):
     """이 실행 동안 이 시뮬레이터에서 난 이 앱의 크래시. [(시각, 파일, 보고서)]"""
     out = []
@@ -132,8 +170,11 @@ def describe(data):
 
 def main():
     run, platform, app, device, since, admin = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]) * 1000, sys.argv[6]
+    servers = sys.argv[7]
     events = list(json_lines(run / "events.jsonl"))
     items = app_logs(run) + network(run, admin, since)
+    outside, real = connections(run, servers)
+    items += outside
     crashes = []
     if platform == "ios":
         gone = [e["at"] for e in events if e["kind"] == "gone"]
@@ -171,6 +212,7 @@ def main():
         mine = [i for i in items if i[1] and t["from"] <= i[0] < end]
         t["tail"] = [line(i) for i in mine[-TAIL:]] if t["status"] not in ("passed", "skipped") else []
     (run / "logs.json").write_text(json.dumps(tests, ensure_ascii=False, indent=1), encoding="utf-8")
+    sys.exit(3 if real else 0)
 
 
 main()

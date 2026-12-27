@@ -3,8 +3,9 @@
 #
 # 사용: scripts/init.sh [--install [-y]]
 #       scripts/init.sh --set <키>=<값> [--set …]
-#   (없음)      점검한다. 앱의 목 빌드가 정해지지 않았고 터미널이면 물어서 저장한다. 그 밖에는 바꾸지 않는다.
+#   (없음)      점검한다. 앱의 목 빌드나 실제 서버 목록이 정해지지 않았고 터미널이면 물어서 저장한다. 그 밖에는 바꾸지 않는다.
 #   --set       앱의 목 빌드를 config.local.json 에 저장한다. 키: ios.scheme, ios.configuration, android.variant
+#               real_servers(목 빌드가 부르면 안 되는 운영, 개발 서버. 쉼표로 구분, 없으면 none)
 #               (프로젝트나 모듈이 여럿이면 ios.project, android.module). 목 빌드가 없어 워커가 만들게 하려면 ios.mock_build=add
 #   --install   빠진 것 중 자동 설치가 되는 것을 Homebrew 로 설치한다. 실행 전에 목록을 보이고 묻는다.
 #   -y          묻지 않고 설치한다(--install 과 함께).
@@ -36,7 +37,7 @@ if (( ${#SET[@]} )); then
 fi
 
 MISSING=0
-UNSET=0   # 목 빌드를 정하지 않은 앱이 있다
+UNSET=0   # 목 빌드나 실제 서버 목록을 정하지 않았다
 FORMULAE=()
 CASKS=()
 

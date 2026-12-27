@@ -16,6 +16,7 @@
     "variant": "",
     "app_id": ""
   },
+  "real_servers": null,
   "worker_agent": "claude",
   "worktree_root": "~/orca/workspaces"
 }

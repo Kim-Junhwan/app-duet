@@ -39,6 +39,8 @@ def main():
         else:
             # 앱 ID 가 비어 있으면 빌드한 뒤 결과물에서 읽는다
             out.update(ANDROID_MODULE=app["module"].strip(":"), ANDROID_VARIANT=app["variant"], APP_ID=app["app_id"])
+        servers = cfg["real_servers"]
+        out["REAL_SERVERS"] = "-" if servers is None else " ".join(servers)
     except (config.ConfigError, app_id.Wait, app_id.Need) as e:
         sys.exit(str(e))
     for k, v in out.items():

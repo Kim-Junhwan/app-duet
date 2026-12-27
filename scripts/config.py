@@ -26,6 +26,8 @@ def load(need_repos=True, file=FILE):
         raw = json.loads(file.read_text(encoding="utf-8"))
         out = {"worker_agent": raw["worker_agent"],
                "worktree_root": Path(os.path.expanduser(raw["worktree_root"])).resolve()}
+        # 목 빌드가 부르면 안 되는 운영, 개발 서버의 도메인이나 IP. None 은 아직 묻지 않은 것, [] 는 없다고 답한 것
+        out["real_servers"] = None if raw.get("real_servers") is None else [str(x) for x in raw["real_servers"]]
         for o in OSES:
             c = raw[o]
             repo = (ROOT / os.path.expanduser(c["repo"])).resolve()

@@ -1,4 +1,4 @@
-"""앱의 목 빌드(목 서버만 보는 빌드)를 config.local.json 에 정한다. scripts/init.sh 가 부른다.
+"""앱의 목 빌드(목 서버만 보는 빌드)와, 목 빌드가 부르면 안 되는 실제 서버를 config.local.json 에 정한다. scripts/init.sh 가 부른다.
 
   mock_build.py status              '<상태>\\t<내용>\\t<할 일>' 한 줄씩. 상태는 ok, wait(프로젝트가 아직 없음), need(사람이 정해야 함)
   mock_build.py ask                 정해지지 않은 것을 터미널에서 묻는다
@@ -16,7 +16,7 @@ import app_id  # noqa: E402
 import config  # noqa: E402
 
 KEYS = {"ios.project", "ios.scheme", "ios.configuration", "ios.mock_build",
-        "android.module", "android.variant", "android.mock_build"}
+        "android.module", "android.variant", "android.mock_build", "real_servers"}
 MAIN = {"ios": "configuration", "android": "variant"}   # 이 값이 있으면 목 빌드가 정해진 것이다
 ADD = "add"   # mock_build 값. 목 빌드가 없어 워커가 만들기로 했다
 
@@ -69,6 +69,25 @@ def listing(found):
     return " / ".join("%s: %s" % (names[k], ", ".join(v) or "읽지 못함") for k, v in found.items())
 
 
+def servers(text):
+    """'https://api.example.com:443/v1, 10.0.0.1' → ['api.example.com', '10.0.0.1']. 'none' 은 []"""
+    if text.strip().lower() == "none":
+        return []
+    out = []
+    for x in re.split(r"[,\s]+", text.strip()):
+        host = re.sub(r"^\w+://", "", x).split("/")[0].rsplit("@", 1)[-1].split(":")[0]
+        if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", host):
+            raise ValueError("도메인이나 IP 로 읽을 수 없습니다: '%s'" % x)
+        out.append(host.lower())
+    return list(dict.fromkeys(out))
+
+
+def save_servers(hosts):
+    raw = json.loads(config.FILE.read_text(encoding="utf-8"))
+    raw["real_servers"] = hosts
+    config.FILE.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def save(values):
     """values: {'ios.scheme': 'App Mock'}"""
     raw = json.loads(config.FILE.read_text(encoding="utf-8"))
@@ -105,6 +124,11 @@ def cmd_status(cfg):
         else:
             print("need\t%s 목 빌드가 정해지지 않았습니다 (%s)\t목 빌드가 있으면: %s | 없어서 워커가 추가하게 하려면: "
                   "scripts/init.sh --set %s.mock_build=add" % (name, listing(found), how(o), o))
+    if cfg["real_servers"] is None:
+        print("need\t목 빌드가 부르면 안 되는 운영, 개발 서버를 정하지 않았습니다\t"
+              "scripts/init.sh --set real_servers=<도메인>,<도메인> (없으면 none)")
+    else:
+        print("ok\t실제 서버 목록: %s\t" % ("%d개" % len(cfg["real_servers"]) if cfg["real_servers"] else "없음"))
 
 
 def choose(title, names):
@@ -154,14 +178,35 @@ def cmd_ask(cfg):
             print("  저장했습니다: " + (describe(cfg, o) if cfg[o][MAIN[o]] else none))
 
 
+    while cfg["real_servers"] is None:
+        print("\n앱이 쓰는 운영, 개발 서버의 도메인을 적어 주세요. 테스트 중 목 빌드가 여기에 연결하면 실패로 봅니다.")
+        try:
+            answer = input("  쉼표로 구분 (없으면 none, Enter: 나중에): ").strip()
+            if not answer:
+                return
+            save_servers(servers(answer))
+            print("  저장했습니다.")
+            return
+        except EOFError:
+            return
+        except ValueError as e:
+            print("  %s" % e)
+
+
 def cmd_set(cfg, pairs):
-    values = {}
+    values, hosts = {}, None
     for p in pairs:
         key, eq, value = p.partition("=")
         if key not in KEYS or not eq:
             sys.exit("--set 은 <키>=<값> 으로 줍니다. 키: " + ", ".join(sorted(KEYS)))
         if key.endswith(".mock_build") and value not in (ADD, ""):
             sys.exit("%s 에는 add 만 쓸 수 있습니다." % key)
+        if key == "real_servers":
+            try:
+                hosts = servers(value)
+            except ValueError as e:
+                sys.exit(str(e))
+            continue
         values[key] = value.strip()
     for o in config.OSES:
         mine = {k.split(".")[1]: v for k, v in values.items() if k.startswith(o + ".")}
@@ -182,6 +227,11 @@ def cmd_set(cfg, pairs):
                 if o == "ios" and cfg[o]["mock_build"] != ADD:
                     sys.exit(text)
                 print("경고: " + text)
+    if hosts is not None:
+        save_servers(hosts)
+        print("실제 서버 목록 저장: " + (", ".join(hosts) or "없음"))
+    if not values:
+        return
     cfg = save(values)
     for o in config.OSES:
         if any(k.startswith(o + ".") for k in values):
