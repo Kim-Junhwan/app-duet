@@ -15,8 +15,8 @@ HINT = {
     "create": "scenarios/<요청>.md 에 T 를 적고 scripts/task.sh sync <요청>",
     "q": "scenarios/<요청>.md 에 T 를 적고 scripts/task.sh sync <요청>",
     "dep": "scenarios/<요청>.md 의 '의존' 을 고치고 scripts/task.sh sync <요청>",
-    "label": "scripts/task.sh result T<n> <ios|android> <pass|fail|blocked>",
-    "update": "시작은 scripts/task.sh start, 판정은 result, 결정 대기는 hold",
+    "label": "통과는 scripts/task.sh verify T<n>, 나머지는 result T<n> <ios|android> <fail|blocked>",
+    "update": "시작은 scripts/task.sh start, 판정은 verify 와 result, 결정 대기는 hold",
     "reopen": "scripts/task.sh reopen T<n> <이유>",
     "init": "scripts/task.sh sync <요청> (필요하면 스스로 초기화한다)",
 }

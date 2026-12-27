@@ -1,6 +1,6 @@
 """Mobilewright 결과(report.json)를 읽는다.
 
-  report.py summary <report.json>   실패한 순간의 화면을 screen/ 에 꺼내고, 통과, 실패와 이유, 사람이 볼 항목. 테스트가 돌지 못했거나 통신 오류뿐이면 종료 코드 2
+  report.py summary <report.json>   실패한 순간의 화면을 screen/ 에 꺼내고, 사람이 볼 것을 check.json 에 남긴다(task.sh verify 가 읽는다). 통과, 실패와 이유, 사람이 볼 항목. 테스트가 돌지 못했거나 통신 오류뿐이면 종료 코드 2
   report.py failed <report.json>    실패한 테스트 파일의 절대 경로
 """
 import base64
@@ -83,6 +83,7 @@ def main():
     broken = [t for f, title, t in found if t["status"] == "unexpected" and tool_error(t)
               and not any(x["crashes"] for x in logs.get((str(f), title), []))]
     shown = [(names[k], n - (len(broken) if k == "unexpected" else 0)) for k, n in count.items()] + [("환경 오류", len(broken))]
+    check = ["건너뛴 테스트: " + title for _, title, t in found if t["status"] == "skipped"]
     print("테스트 %d개: %s" % (len(found), ", ".join("%s %d" % x for x in shown if x[1]) or "없음"))
     for f, title, t in found:
         seconds = sum(r.get("duration", 0) for r in t["results"]) / 1000
@@ -96,9 +97,13 @@ def main():
         tries = logs.get((str(f), title), [])
         for x in tries:
             for c in x["crashes"]:
+                if t["status"] == "expected":
+                    check.append("통과했지만 앱 문제: " + c)
                 print("    %s%s: %s" % ("앱 멈춤" if c.startswith("응답 없음") else "앱 크래시", "(테스트는 통과했지만 확인이 필요합니다)" if t["status"] == "expected" else "", c))
             if x["gone"] and not x["crashes"]:
                 print("    앱이 스스로 꺼졌습니다. 크래시 보고서는 찾지 못했습니다.")
+                if t["status"] == "expected":
+                    check.append("통과했지만 앱이 스스로 꺼짐: " + title)
         if t["status"] == "unexpected" and tries and tries[-1]["tail"]:
             print("    마지막 기록:")
             for line in tries[-1]["tail"]:
@@ -106,6 +111,8 @@ def main():
         for a in t.get("annotations", []):
             if a["type"] == "manual":
                 print("    눈으로 확인: " + a["description"])
+                check.append("눈으로 확인: " + a["description"])
+    (path.parent / "check.json").write_text(json.dumps(check, ensure_ascii=False, indent=1), encoding="utf-8")
     for e in data.get("errors", []):
         print("실행 오류: " + " / ".join(first_lines(e, 3)))
     if broken:

@@ -11,11 +11,15 @@
                                   앞 task 가 안 닫혔거나 다른 task 가 진행 중이면 거부
                                   --observe: 리더가 관찰만 하는 task. 워커를 띄우지 않는다
   restart T<n> <ios|android>      시작에 실패했거나 죽은 워커를 다시 띄운다
-  result T<n> <ios|android> <pass|fail|blocked> [--evidence <파일>] [--note <내용>]
-                                  판정 기록. pass 는 --evidence, 나머지는 --note 필수
+  verify T<n> [ios|android] [--no-window]
+                                  워커의 앱을 빌드해 그 T 의 테스트를 돌리고 결과를 기록한다. OS 를 안 주면 둘 다
+  confirm T<n> <ios|android> --note <본 것>
+                                  verify 가 '확인 대기' 로 남긴 것을 눈으로 보고 통과로 확정
+  result T<n> <ios|android> <fail|blocked|pass> [--note <내용>] [--evidence <파일>]
+                                  판정 기록. --note 필수. pass 는 --observe 로 시작한 T 만 되고 --evidence 필수
                                   fail 이면 그 OS 워커에게 자동으로 전달한다
   resend T<n> <ios|android>       마지막 fail 내용을 워커에게 다시 전달
-  close  T<n>                     완료. 두 OS 가 모두 pass 가 아니면 거부
+  close  T<n>                     완료. 두 OS 가 모두 pass 가 아니거나, 통과한 뒤 앱이나 테스트가 바뀌었으면 거부
   hold   T<n> <질문>              사용자 결정 대기로 막음
   unhold T<n> <결정>              결정을 기록하고 풂
   reopen T<n> <이유>              닫힌 task 를 다시 열고 판정을 초기화. 진행 중이던 task 는 멈춤
@@ -25,6 +29,7 @@
 <요청>은 scenarios/ 아래 파일 이름에서 .md 를 뺀 것이다.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,6 +50,8 @@ WORK = ROOT / ".work"
 OSES = config.OSES
 OS_NAMES = {"ios": "iOS", "android": "Android"}
 RESULTS = ("pass", "fail", "blocked")
+# verify 만 남기는 값. 통과로 치지 않는다
+WAITING = {"confirm": "확인 대기", "review": "실패(원인 확인 전)"}
 
 
 def fail(msg):
@@ -108,7 +115,7 @@ def result_of(issue, os_name):
 
 
 def results_text(issue):
-    return ", ".join("%s %s" % (o, result_of(issue, o)) for o in OSES)
+    return ", ".join("%s %s" % (o, WAITING.get(result_of(issue, o), result_of(issue, o))) for o in OSES)
 
 
 def set_result(issue, os_name, value, *extra):
@@ -241,13 +248,23 @@ def workers(issue):
     return out
 
 
+def observing(issue):
+    """워커 없이 리더가 관찰만 하는 task 인지."""
+    on = False
+    for line in issue.get("notes", "").splitlines():
+        if line.startswith(("[다시 엶]", "[멈춤]", "[결정 대기]", "[워커 ")):
+            on = False
+        on = on or line.startswith("[관찰]")
+    return on
+
+
 def worktree(epic, os_name):
     found = re.findall(r"^\[worktree %s\] (.+)$" % os_name, epic.get("notes", ""), re.M)
     return found[-1] if found else None
 
 
 def tree_path(epic, os_name):
-    """워커 worktree 의 폴더. 판정할 때 test-*.sh --app-dir 로 준다."""
+    """워커 worktree 의 폴더. verify 가 이 앱을 빌드한다."""
     tree = worktree(epic, os_name) if epic else None
     return tree.split("::", 1)[1] if tree and "::" in tree else None
 
@@ -471,7 +488,7 @@ def cmd_start(a):
         if active:
             fail("%s 가 진행 중입니다. 두 OS 는 task 하나씩 함께 나아갑니다." % tname(active[0]))
     if a.observe:
-        bd("update", i["id"], "--status", "in_progress")
+        bd("update", i["id"], "--status", "in_progress", "--append-notes", "[관찰] 리더가 직접 본다")
         print("[task] %s 관찰 시작: %s\n[task] 리더가 두 OS 에서 직접 실행해 result 로 기록하세요." % (a.t, i["title"]))
         return
     # 상태를 바꾸기 전에 문서, 설정, 지시서를 먼저 확인한다
@@ -503,10 +520,154 @@ def cmd_start(a):
     print("[task] 턴을 끝내세요. 워커가 보고하면 Orca 가 깨웁니다.")
 
 
+def git(tree, *args):
+    p = subprocess.run(["git", "-C", tree, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, encoding="utf-8")
+    if p.returncode:
+        fail("워커 작업 폴더의 git 을 읽지 못했습니다(%s): %s" % (tree, p.stderr.strip()))
+    return p.stdout.strip()
+
+
+def app_version(tree):
+    """(커밋, 커밋하지 않은 파일)"""
+    return git(tree, "rev-parse", "--short=12", "HEAD"), git(tree, "status", "--porcelain").splitlines()
+
+
+def test_version(t):
+    """그 T 의 테스트와 함께 쓰는 코드의 지문. 통과한 뒤 테스트를 고쳤는지 본다. 테스트가 없으면 None"""
+    e2e = ROOT / "e2e"
+    found = [p for p in e2e.glob("*/%s.test.ts" % t) if p.parent.name != "node_modules"]
+    if not found:
+        return None
+    shared = [p for d in {f.parent for f in found} | {e2e / "_common"} for p in d.glob("*.ts") if not p.name.endswith(".test.ts")]
+    h = hashlib.sha256()
+    for p in sorted(found + shared):
+        h.update(str(p.relative_to(e2e)).encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()[:8]
+
+
+def verified(issue, os_name):
+    """마지막 판정 때의 (커밋, 테스트 지문). verify 가 남긴 것이 아니면 None"""
+    m = re.match(r"앱 (\w+), 테스트 (\w+)", last_note(issue, os_name))
+    return m.groups() if m else None
+
+
+def changed(issue, epic, os_name):
+    """verify 한 뒤 달라진 것. 없으면 None"""
+    was, tree = verified(issue, os_name), tree_path(epic, os_name)
+    if not was:
+        return "verify 로 확인한 기록이 없습니다"
+    if test_version(tname(issue)) != was[1]:
+        return "테스트가 바뀌었습니다"
+    if not tree or not Path(tree).is_dir():
+        return "워커 작업 폴더가 없어 앱이 그대로인지 알 수 없습니다"
+    commit, dirty = app_version(tree)
+    if commit != was[0]:
+        return "앱이 바뀌었습니다(%s → %s)" % (was[0], commit)
+    return "커밋하지 않은 변경이 있습니다" if dirty else None
+
+
+def run_test(t, os_name, tree, extra):
+    """테스트를 돌려 (종료 코드, 결과 폴더). 출력은 그대로 보인다"""
+    p = subprocess.Popen([str(ROOT / "e2e" / "scripts" / ("test-%s.sh" % os_name)), t, "--app-dir", tree, *extra],
+                         cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         encoding="utf-8", errors="replace")
+    folder = None
+    try:
+        for line in p.stdout:
+            print(line, end="", flush=True)
+            m = re.search(r"결과 폴더: (\S+)", line)
+            folder = m.group(1) if m else folder
+        return p.wait(), folder
+    except BaseException:   # 중단하면 테스트도 정리하고 끝나게 한다
+        p.terminate()
+        p.wait()
+        raise
+
+
+def verify_one(t, os_name, extra):
+    """한 OS 를 확인하고 기록한다. 통과했으면 True"""
+    issues, i = find(t)
+    epic, name = epic_of(issues, req_of(i)), OS_NAMES[os_name]
+    tree, test = tree_path(epic, os_name), test_version(t)
+    if not tree or not Path(tree).is_dir():
+        print("[task] %s 워커 작업 폴더가 없습니다(%s)." % (name, tree or "기록 없음"))
+        return False
+    commit, dirty = app_version(tree)
+    if dirty:
+        print("[task] %s 앱에 커밋하지 않은 변경이 있어 확인하지 않습니다. 워커에게 커밋하게 하세요:\n  %s"
+              % (name, "\n  ".join(dirty[:10])))
+        return False
+    print("[task] %s 확인: 앱 %s (%s)" % (name, commit, tree))
+    code, folder = run_test(t, os_name, tree, extra)
+    if code not in (0, 1) or not folder:
+        print("[task] %s 는 환경 문제로 판정하지 않았습니다. 고치고 다시 verify 하세요. 고칠 수 없으면 result %s %s blocked"
+              % (name, t, os_name))
+        return False
+    if app_version(tree)[0] != commit or test_version(t) != test:
+        print("[task] %s 확인하는 동안 앱이나 테스트가 바뀌었습니다. 다시 verify 하세요." % name)
+        return False
+    head = "앱 %s, 테스트 %s, 결과 %s/summary.md" % (commit, test, folder)
+    if code == 1:
+        value, todo = "review", "앱 문제면 result %s %s fail --note, 테스트나 목 응답 문제면 고치고 다시 verify" % (t, os_name)
+    else:
+        try:
+            check = json.loads((ROOT / folder / "check.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            check = ["결과를 읽지 못함"]
+        value = "confirm" if check else "pass"
+        head += "".join(" | " + c for c in check)
+        todo = "%s 를 보고 confirm %s %s --note <본 것>. 기대와 다르면 result %s %s fail" % (folder, t, os_name, t, os_name)
+    # 실행하는 동안 바뀌었을 수 있어 상태를 다시 읽는다
+    _, i = find(t)
+    if i["status"] != "in_progress":
+        print("[task] 확인하는 동안 %s 가 멈춰 기록하지 않았습니다(%s)." % (t, i["status"]))
+        return False
+    set_result(i, os_name, value, "--append-notes", "[%s %s] %s" % (os_name, value, " ".join(head.split())))
+    print("[task] %s %s: %s%s" % (t, name, WAITING.get(value, "통과"), "" if value == "pass" else "\n[task] 다음: " + todo))
+    return value == "pass"
+
+
+def cmd_verify(a):
+    issues, i = find(a.t)
+    if i["status"] != "in_progress":
+        fail("%s 는 진행 중이 아닙니다(%s). start 한 task 만 확인합니다." % (a.t, i["status"]))
+    if observing(i):
+        fail("%s 는 관찰만 하는 task 입니다. 직접 보고 result 로 기록하세요." % a.t)
+    if not test_version(a.t):
+        fail("%s 의 테스트가 없습니다. e2e/%s/%s.test.ts 를 먼저 쓰세요." % (a.t, req_of(i), a.t))
+    fill_app_ids(need_config(), epic_of(issues, req_of(i)))
+    done = [verify_one(a.t, o, ["--no-window"] if a.no_window and o == "android" else [])
+            for o in ([a.os] if a.os else OSES)]
+    _, i = find(a.t)
+    print("[task] %s: %s" % (a.t, results_text(i)))
+    if all(result_of(i, o) == "pass" for o in OSES):
+        print("[task] 두 OS 통과. 다음: scripts/task.sh close %s" % a.t)
+    if not all(done):
+        sys.exit(1)
+
+
+def cmd_confirm(a):
+    issues, i = find(a.t)
+    if i["status"] != "in_progress" or result_of(i, a.os) != "confirm":
+        fail("%s %s 는 확인 대기가 아닙니다(%s)." % (a.t, a.os, results_text(i)))
+    if not (a.note or "").strip():
+        fail("무엇을 봤는지 적어야 합니다: --note <내용>")
+    why = changed(i, epic_of(issues, req_of(i)), a.os)
+    if why:
+        fail("%s 다시 verify 하세요: %s" % (OS_NAMES[a.os], why))
+    was = last_note(i, a.os).split(" | ")[0]
+    set_result(i, a.os, "pass", "--append-notes", "[%s pass] %s | 직접 확인: %s" % (a.os, was, " ".join(a.note.split())))
+    _, i = find(a.t)
+    print("[task] %s: %s" % (a.t, results_text(i)))
+
+
 def cmd_result(a):
     _, i = find(a.t)
     if i["status"] != "in_progress":
         fail("%s 는 진행 중이 아닙니다(%s). start 한 task 만 판정합니다." % (a.t, i["status"]))
+    if a.result == "pass" and not observing(i):
+        fail("통과는 직접 적을 수 없습니다. scripts/task.sh verify %s %s 로 확인하세요." % (a.t, a.os))
     memo = a.note or ""
     if a.result == "pass":
         if not a.evidence:
@@ -531,11 +692,16 @@ def cmd_result(a):
 
 
 def cmd_close(a):
-    _, i = find(a.t)
+    issues, i = find(a.t)
     if i["status"] != "in_progress":
         fail("%s 는 진행 중이 아닙니다(%s)." % (a.t, i["status"]))
     if any(result_of(i, o) != "pass" for o in OSES):
         fail("%s 를 닫을 수 없습니다. 두 OS 가 모두 pass 여야 합니다(현재 %s)." % (a.t, results_text(i)))
+    if not observing(i):
+        epic = epic_of(issues, req_of(i))
+        stale = ["%s: %s" % (OS_NAMES[o], why) for o in OSES for why in [changed(i, epic, o)] if why]
+        if stale:
+            fail("%s 를 닫을 수 없습니다. 다시 verify 하세요.\n  %s" % (a.t, "\n  ".join(stale)))
     bd("close", i["id"], "--reason", "ios pass, android pass")
     print("[task] %s 완료." % a.t)
     for o, d in workers(i).items():  # 다음 task 는 새 워커가 같은 worktree 에서 이어 간다
@@ -632,9 +798,9 @@ def show(only=None):
             for o in OSES:
                 text = last_note(i, o)
                 if text:
-                    print("    %s %s: %s" % (o, result_of(i, o), text[:200]))
-                if result_of(i, o) != "pass" and tree_path(e, o):
-                    print("    %s 판정할 앱: --app-dir %s" % (o, tree_path(e, o)))
+                    print("    %s %s: %s" % (o, WAITING.get(result_of(i, o), result_of(i, o)), text[:300]))
+            if not observing(i):
+                print("    워커가 보고했으면: scripts/task.sh verify %s" % tname(i))
             print("    자세히: scripts/task.sh show %s" % tname(i))
         nexts = [i for i in ts if i["status"] == "open" and i["id"] in ready]
         if nexts and not active:
@@ -697,7 +863,7 @@ def main():
     sub.add_parser("next").set_defaults(fn=cmd_next)
     sub.add_parser("screens").set_defaults(fn=cmd_screens)
     for name, fn, text in (("start", cmd_start, 0), ("show", cmd_show, 0), ("close", cmd_close, 0), ("result", cmd_result, 0),
-                           ("brief", cmd_brief, 0), ("restart", cmd_restart, 0), ("resend", cmd_resend, 0),
+                           ("verify", cmd_verify, 0), ("confirm", cmd_confirm, 0), ("brief", cmd_brief, 0), ("restart", cmd_restart, 0), ("resend", cmd_resend, 0),
                            ("hold", cmd_hold, 1), ("unhold", cmd_unhold, 1), ("reopen", cmd_reopen, 1),
                            ("drop", cmd_drop, 1)):
         c = sub.add_parser(name)
@@ -706,6 +872,12 @@ def main():
             c.add_argument("text")
         if name == "start":
             c.add_argument("--observe", action="store_true")
+        if name == "verify":
+            c.add_argument("os", choices=OSES, nargs="?")
+            c.add_argument("--no-window", action="store_true")
+        if name == "confirm":
+            c.add_argument("os", choices=OSES)
+            c.add_argument("--note")
         if name in ("result", "restart", "resend"):
             c.add_argument("os", choices=OSES)
         if name == "result":
