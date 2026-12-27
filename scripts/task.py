@@ -9,7 +9,7 @@
   brief  T<n>                     워커 지시서만 만들어 본다(시작하지 않음)
   start  T<n> [--observe]         시작하고 두 OS 워커에게 지시서를 보낸다.
                                   앞 task 가 안 닫혔거나 다른 task 가 진행 중이면 거부
-                                  --observe: 리더가 관찰만 하는 task. 워커를 띄우지 않는다
+                                  --observe: 문서에 '- 종류: 관찰' 이 있는 task. 리더가 직접 보고 워커를 띄우지 않는다
   restart T<n> <ios|android>      시작에 실패했거나 죽은 워커를 다시 띄운다
   verify T<n> [ios|android] [--no-window]
                                   워커의 앱을 빌드해 그 T 의 테스트를 돌리고 결과를 기록한다. OS 를 안 주면 둘 다
@@ -487,13 +487,17 @@ def cmd_start(a):
         active = [x for x in issues if is_task(x) and x["status"] == "in_progress"]
         if active:
             fail("%s 가 진행 중입니다. 두 OS 는 task 하나씩 함께 나아갑니다." % tname(active[0]))
+    body = next((b for n, _, b in read_doc(req_of(i))[1] if n == tnum(i)), "")
+    watch = screens.field(body, "종류") == "관찰"
+    if a.observe != watch:
+        fail("%s 는 문서에 '- 종류: 관찰' 이 %s. %s" % (a.t, "없습니다" if a.observe else "있습니다",
+             "구현할 task 는 --observe 없이 시작하세요" if a.observe else "--observe 로 시작하세요"))
     if a.observe:
         bd("update", i["id"], "--status", "in_progress", "--append-notes", "[관찰] 리더가 직접 본다")
         print("[task] %s 관찰 시작: %s\n[task] 리더가 두 OS 에서 직접 실행해 result 로 기록하세요." % (a.t, i["title"]))
         return
     # 상태를 바꾸기 전에 문서, 설정, 지시서를 먼저 확인한다
     parse(req_of(i))
-    body = next((b for n, _, b in read_doc(req_of(i))[1] if n == tnum(i)), "")
     open_items = screens.undecided(body)
     if open_items:
         fail("%s 의 사양에 '확인 필요' 가 남아 있습니다: %s\n사용자에게 묻고 사양에 반영한 뒤 시작하세요. 기다리는 동안은 hold 로 막습니다."
