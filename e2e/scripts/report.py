@@ -96,7 +96,7 @@ def main():
         tries = logs.get((str(f), title), [])
         for x in tries:
             for c in x["crashes"]:
-                print("    앱 크래시%s: %s" % ("(테스트는 통과했지만 확인이 필요합니다)" if t["status"] == "expected" else "", c))
+                print("    %s%s: %s" % ("앱 멈춤" if c.startswith("응답 없음") else "앱 크래시", "(테스트는 통과했지만 확인이 필요합니다)" if t["status"] == "expected" else "", c))
             if x["gone"] and not x["crashes"]:
                 print("    앱이 스스로 꺼졌습니다. 크래시 보고서는 찾지 못했습니다.")
         if t["status"] == "unexpected" and tries and tries[-1]["tail"]:

@@ -2,6 +2,7 @@ package com.example.multidev
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -79,6 +80,7 @@ private fun ListScreen(loggedIn: Boolean, onSelect: (Int) -> Unit) {
             items = List(json.length()) { json.getJSONObject(it).run { Item(getInt("id"), getString("title")) } }
             message = "항목이 없습니다"
         } catch (e: Exception) {
+            Log.e("목록", "목록을 불러오지 못함: $e") // e2e 결과의 timeline.log 에 들어간다
             message = "불러오지 못했습니다"
         }
     }

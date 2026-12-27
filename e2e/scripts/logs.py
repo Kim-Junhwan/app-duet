@@ -2,7 +2,8 @@
 
   logs.py <결과 폴더> <ios|android> <앱 ID> <기기 ID> <시작 시각(초)> <목 서버 관리 주소> <실제 서버 목록>
 
-읽는 것: events.jsonl(테스트 단계), app.ndjson(앱 로그), connections.jsonl(앱이 연결한 주소), 목 서버 요청 기록, macOS 크래시 보고서
+읽는 것: events.jsonl(테스트 단계), app.ndjson(iOS 앱 로그), app.logcat(Android 앱 로그), connections.jsonl(앱이 연결한 주소), 목 서버 요청 기록,
+        크래시 보고서(iOS 는 macOS, Android 는 기기의 dropbox)
 만드는 것: timeline.log(모두 합친 것), app.log, network.log, crash/, logs.json(report.py 가 읽는다)
 실제 서버 목록: 빈칸으로 나눈 도메인이나 IP. 정하지 않았으면 "-"
 출력: summary.md 에 넣을 통신 요약. 앱이 실제 서버에 연결했으면 종료 코드 3
@@ -10,7 +11,6 @@
 """
 import json
 import re
-import shutil
 import sys
 import time
 import urllib.request
@@ -18,10 +18,11 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_logs  # noqa: E402
 import netwatch  # noqa: E402
 
 REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
-CRASH_WAIT = 20   # macOS 는 크래시 뒤 몇 초 지나서 보고서를 쓴다
+CRASH_WAIT = 20   # 보고서는 크래시 뒤 몇 초 지나서 생긴다
 BODY = 2000       # network.log 에 남길 본문 길이
 TAIL = 15         # 실패한 테스트마다 summary.md 에 보일 줄 수
 LEVELS = {"Error": "오류", "Fault": "심각"}
@@ -48,7 +49,7 @@ def json_lines(path):
             yield data
 
 
-def app_logs(run):
+def ios_logs(run):
     """app.ndjson → app.log. timeline 에는 앱이 직접 남긴 것과 통신 실패만 넣는다. 시스템 오류는 앱과 상관없는 것이 많다."""
     raw, items = run / "app.ndjson", []
     if not raw.is_file():
@@ -69,6 +70,19 @@ def app_logs(run):
                 items.append((at, "앱", "%s[%s] %s" % (level + " " if level else "", label, one_line(message))))
     raw.unlink()
     return items
+
+
+def android_app_logs(run, app, ahead):
+    """app.logcat → app.log. (timeline 항목, 읽은 로그)"""
+    raw = run / "app.logcat"
+    if not raw.is_file():
+        return [], []
+    found = android_logs.app_log(raw, app, ahead)
+    with open(run / "app.log", "w", encoding="utf-8") as out:
+        for at, level, tag, text, _, _ in found:
+            out.write("%s %s[%s] %s\n" % (clock(at), level, tag, text))
+    raw.unlink()
+    return [(at, "앱", "%s[%s] %s" % (level, tag, one_line(text))) for at, level, tag, text, _, own in found if own], found
 
 
 def network(run, admin, since):
@@ -136,14 +150,15 @@ def connections(run, servers):
     return items, bool(real)
 
 
-def crash_reports(app, device, since):
-    """이 실행 동안 이 시뮬레이터에서 난 이 앱의 크래시. [(시각, 파일, 보고서)]"""
+def ios_crashes(app, device, since):
+    """이 실행 동안 이 시뮬레이터에서 난 이 앱의 크래시. [(시각, 설명, 파일 이름, 보고서 원문)]"""
     out = []
     for path in REPORTS.glob("*.ips"):
         try:
             if path.stat().st_mtime * 1000 < since:
                 continue
-            head, body = path.read_text(encoding="utf-8").split("\n", 1)
+            text = path.read_text(encoding="utf-8")
+            head, body = text.split("\n", 1)
             if json.loads(head).get("bundleID") != app:
                 continue
             data = json.loads(body)
@@ -151,7 +166,7 @@ def crash_reports(app, device, since):
         except (OSError, ValueError, KeyError):
             continue   # 쓰는 중이거나 형식이 다른 보고서
         if device in data.get("procPath", "") and at >= since:
-            out.append((at, path, data))
+            out.append((at, describe(data), path.name, text))
     return sorted(out, key=lambda x: x[0])
 
 
@@ -172,18 +187,28 @@ def main():
     run, platform, app, device, since, admin = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]) * 1000, sys.argv[6]
     servers = sys.argv[7]
     events = list(json_lines(run / "events.jsonl"))
-    items = app_logs(run) + network(run, admin, since)
+    if platform == "android":
+        ahead, zone = android_logs.device_clock()
+        items, log = android_app_logs(run, app, ahead)
+    else:
+        items = ios_logs(run)
+
+    def crash_reports():
+        if platform == "ios":
+            return ios_crashes(app, device, since)
+        return [(at, android_logs.describe(tag, body, app), "%s-%s.txt" % (tag.replace("data_app_", ""), clock(at).replace(":", "")), body)
+                for at, tag, body in android_logs.reports(app, since, ahead, zone, log)]
+
+    items += network(run, admin, since)
     outside, real = connections(run, servers)
     items += outside
-    crashes = []
-    if platform == "ios":
-        gone = [e["at"] for e in events if e["kind"] == "gone"]
-        limit = time.time() + CRASH_WAIT
-        while True:
-            crashes = crash_reports(app, device, since)
-            if len(crashes) >= len(gone) or time.time() > limit:
-                break
-            time.sleep(1)
+    gone = sum(e["kind"] == "gone" for e in events)
+    limit = time.time() + CRASH_WAIT
+    while True:
+        crashes = crash_reports()
+        if len(crashes) >= gone or time.time() > limit:
+            break
+        time.sleep(1)
     tests, now = [], None
     for e in events:
         if e["kind"] == "begin":
@@ -195,14 +220,13 @@ def main():
         else:
             items.append((e["at"], "테스트", ("실패: " if e["kind"] == "fail" else "") + e["text"]))
             now["gone"] = now["gone"] or e["kind"] == "gone"
-    for at, path, data in crashes:
+    for at, text, name, report in crashes:
         (run / "crash").mkdir(exist_ok=True)
-        shutil.copy(str(path), str(run / "crash" / path.name))
-        text = describe(data)
+        (run / "crash" / name).write_text(report, encoding="utf-8")
         items.append((at, "크래시", text))
         owner = [t for t in tests if t["from"] <= at]
         if owner:
-            owner[-1]["crashes"].append("%s [crash/%s]" % (text, path.name))
+            owner[-1]["crashes"].append("%s [crash/%s]" % (text, name))
     # 같은 시각이면 테스트 제목이 먼저, 실패가 마지막이다
     items.sort(key=lambda x: (x[0], 0 if not x[1] else 2 if x[2].startswith("실패: ") else 1))
     line = lambda i: "%s %s %s" % (clock(i[0]), i[1], i[2]) if i[1] else "\n" + i[2]

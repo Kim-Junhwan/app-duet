@@ -91,6 +91,19 @@ prepare_device() {
   sh_ input keyevent KEYCODE_WAKEUP; sh_ wm dismiss-keyguard
 }
 
+# 앱이 남기는 로그를 실행하는 동안 받는다. 지금부터의 것만 받고, 앱의 사용자 번호(uid)로 거른다.
+start_app_log() {
+  local uid
+  uid="$(sh_ pm list packages -U "$APP_ID" | sed -n "s/^package:$APP_ID uid:\([0-9]*\).*/\1/p")"
+  [[ -n "$uid" ]] || { warn "앱의 uid 를 몰라 앱 로그를 받지 않습니다."; return 0; }
+  adb -s "$ANDROID_SERIAL" logcat -b main,crash -v epoch -v printable --uid="$uid" -T "$(sh_ date +%s.%N | cut -c1-14)" \
+    </dev/null >"$RUN_DIR/app.logcat" 2>"$RUN_DIR/logcat-error.log" &
+  LOG_PID=$!
+  sleep 0.5
+  if kill -0 "$LOG_PID" 2>/dev/null; then return 0; fi
+  warn "앱 로그를 받지 못하고 있습니다(${RUN_DIR#"$ROOT"/}/logcat-error.log). 테스트는 계속합니다."
+}
+
 build_and_install() {
   local task meta apk id
   # debug → Debug, freeMock → FreeMock

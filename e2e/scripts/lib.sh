@@ -211,6 +211,7 @@ stop_app_log() {
   [[ -n "$LOG_PID" ]] || return 0
   { kill "$LOG_PID" && wait "$LOG_PID"; } 2>/dev/null || true
   LOG_PID=""
+  [[ -s "$RUN_DIR/logcat-error.log" ]] || rm -f "$RUN_DIR/logcat-error.log"
 }
 
 # 앱이 목 서버 말고 어디에 연결하는지 기록한다. 인자: 기기, iOS 는 X.app 이름, Android 는 앱 ID
