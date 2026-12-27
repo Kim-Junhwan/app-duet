@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 목 서버는 http 다. 실제 앱에서는 목 빌드에만 허용한다. -->
-    <application android:label="Example" android:usesCleartextTraffic="true"
+    <application android:label="Example"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

@@ -214,6 +214,10 @@ stop_app_log() {
   [[ -s "$RUN_DIR/logcat-error.log" ]] || rm -f "$RUN_DIR/logcat-error.log"
 }
 
+not_mock() {
+  fail "실행하려는 앱($APP_ID)이 목 빌드가 아닙니다. 앱에 목 빌드 표시 E2EMockBuild 가 없습니다. 목 빌드를 잘못 골랐으면 scripts/init.sh --set 으로 고치고, 맞는 빌드면 표시를 넣으세요(docs/app-requirements.md 의 0번)."
+}
+
 # 앱이 목 서버 말고 어디에 연결하는지 기록한다. 인자: 기기, iOS 는 X.app 이름, Android 는 앱 ID
 start_net_watch() {
   python3 -I "$E2E_DIR/scripts/netwatch.py" "$PLATFORM" "$1" "$2" "$RUN_DIR/connections.jsonl" >"$RUN_DIR/netwatch-error.log" 2>&1 &

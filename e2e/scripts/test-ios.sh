@@ -53,6 +53,11 @@ start_app_log() {
   warn "앱 로그를 받지 못하고 있습니다. 테스트는 계속합니다."
 }
 
+# 고른 이름이 아니라 실제로 실행할 앱을 본다. 인자: .app 폴더
+require_mock_build() {
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print :E2EMockBuild' "$1/Info.plist" 2>/dev/null)" =~ ^(YES|true)$ ]] || not_mock
+}
+
 build_and_install() {
   local out app="" a
   out="$ROOT/.work/build/ios-$(shasum <<<"$APP_DIR" | cut -c1-8)"
@@ -64,6 +69,7 @@ build_and_install() {
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$a/Info.plist" 2>/dev/null)" == "$APP_ID" ]] && app="$a"
   done
   [[ -n "$app" ]] || fail "빌드 결과에 $APP_ID 앱이 없습니다. config.local.json 의 ios.app_id 와 스킴을 확인하세요."
+  require_mock_build "$app"
   xcrun simctl install "$DEVICE_ID" "$app" || fail "앱을 설치하지 못했습니다."
 }
 
@@ -78,7 +84,10 @@ fi
 lock_device "$DEVICE_ID"
 boot
 if [[ $BUILD == 1 ]]; then build_and_install
-else xcrun simctl get_app_container "$DEVICE_ID" "$APP_ID" >/dev/null 2>&1 || fail "$APP_ID 가 설치돼 있지 않습니다. --no-build 를 빼세요."; fi
+else
+  installed="$(xcrun simctl get_app_container "$DEVICE_ID" "$APP_ID" app 2>/dev/null)" || fail "$APP_ID 가 설치돼 있지 않습니다. --no-build 를 빼세요."
+  require_mock_build "$installed"
+fi
 start_mock
 if ! set_mock_url; then
   # 설정 데몬(cfprefsd)이 고장 나면 앱 설정도 저장되지 않는다. 재부팅하면 돌아온다

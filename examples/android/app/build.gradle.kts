@@ -14,6 +14,14 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    buildTypes {
+        // 목 서버만 보는 e2e 용 빌드. 전용 설정은 src/mock 에 둔다
+        create("mock") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            applicationIdSuffix = ".mock"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

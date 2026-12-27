@@ -104,6 +104,19 @@ start_app_log() {
   warn "앱 로그를 받지 못하고 있습니다(${RUN_DIR#"$ROOT"/}/logcat-error.log). 테스트는 계속합니다."
 }
 
+# 고른 이름이 아니라 실제로 실행할 앱을 본다. 인자: APK
+require_mock_build() {
+  local tool="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest
+  [[ -x "$tool" ]] || fail "apkanalyzer 가 없습니다. Android Studio → SDK Manager → SDK Tools → Command-line Tools 를 설치하세요."
+  manifest="$("$tool" manifest print "$1" 2>"$RUN_DIR/apkanalyzer.log")" || fail "앱의 매니페스트를 읽지 못했습니다(${RUN_DIR#"$ROOT"/}/apkanalyzer.log)."
+  rm -f "$RUN_DIR/apkanalyzer.log"
+  python3 -I -c '
+import sys, xml.etree.ElementTree as E
+a = "{http://schemas.android.com/apk/res/android}"
+ok = any(m.get(a + "name") == "E2EMockBuild" and m.get(a + "value") == "true" for m in E.fromstring(sys.stdin.read()).findall("application/meta-data"))
+sys.exit(0 if ok else 1)' <<<"$manifest" || not_mock
+}
+
 build_and_install() {
   local task meta apk id
   # debug → Debug, freeMock → FreeMock
@@ -128,6 +141,7 @@ P
   [[ -n "$apk" ]] || fail "빌드 변형 $ANDROID_VARIANT 의 APK 를 찾지 못했습니다. config.local.json 의 android.module, android.variant 를 확인하세요."
   [[ -z "$APP_ID" || "$APP_ID" == "$id" ]] || fail "빌드한 앱 ID($id)가 설정($APP_ID)과 다릅니다. config.local.json 을 확인하세요."
   APP_ID="$id"
+  require_mock_build "$apk"
   adb -s "$ANDROID_SERIAL" install -r "$apk" >"$RUN_DIR/install.log" 2>&1 || fail "앱을 설치하지 못했습니다: $(tail -n 1 "$RUN_DIR/install.log")"
 }
 
@@ -154,7 +168,11 @@ fi
 if [[ $BUILD == 1 ]]; then build_and_install
 else
   [[ -n "$APP_ID" ]] || fail "config.local.json 의 android.app_id 가 비어 있습니다. --no-build 를 빼면 빌드해서 알아냅니다."
-  sh_ pm path "$APP_ID" | grep -q . || fail "$APP_ID 가 설치돼 있지 않습니다. --no-build 를 빼세요."
+  installed="$(sh_ pm path "$APP_ID" | sed -n 's/^package://p' | sed -n '/base.apk$/p')"
+  [[ -n "$installed" ]] || fail "$APP_ID 가 설치돼 있지 않습니다. --no-build 를 빼세요."
+  adb -s "$ANDROID_SERIAL" pull "$installed" "$RUN_DIR/installed.apk" >/dev/null 2>&1 || fail "설치된 앱을 읽지 못했습니다."
+  require_mock_build "$RUN_DIR/installed.apk"
+  rm -f "$RUN_DIR/installed.apk"
 fi
 start_mock
 adb -s "$ANDROID_SERIAL" reverse "tcp:$APP_MOCK_PORT" "tcp:$MOCK_PORT" >/dev/null || fail "기기와 목 서버를 잇지 못했습니다(adb reverse)."

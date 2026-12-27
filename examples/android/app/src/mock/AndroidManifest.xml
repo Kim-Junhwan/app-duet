@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 목 서버는 http 라서 목 빌드에만 허용한다. -->
+    <application android:usesCleartextTraffic="true">
+        <!-- 목 빌드 표시 -->
+        <meta-data android:name="E2EMockBuild" android:value="true" />
+    </application>
+</manifest>

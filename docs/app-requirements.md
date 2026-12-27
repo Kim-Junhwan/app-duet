@@ -4,7 +4,7 @@ e2e 는 앱을 목 서버에 붙여 실행하고 화면 요소를 이름으로 �
 
 | 조건 | 없으면 |
 |---|---|
-| 0. 목 빌드 | 어떤 빌드로 판정할지 몰라 실행하지 않는다 |
+| 0. 목 빌드 | 목 빌드가 아닌 앱으로 테스트하지 않도록 실행을 거부한다 |
 | 1. 목 서버 주소 | 테스트할 수 없다 |
 | 2. 로컬 http 허용 | 테스트할 수 없다 |
 | 3. 화면 요소 식별자 | 글자나 좌표로 찾아야 해서 쉽게 깨진다 |
@@ -18,11 +18,16 @@ e2e 는 앱을 목 서버에 붙여 실행하고 화면 요소를 이름으로 �
 - **iOS:** Debug 를 복사한 빌드 구성 `Mock` 과, 그 구성으로 실행하는 공유 스킴 `<앱> Mock`. 번들 ID 는 `<원래 ID>.mock`.
 - **Android:** 빌드 타입 `mock`. `initWith(getByName("debug"))`, `matchingFallbacks += "debug"`, `applicationIdSuffix = ".mock"`. 목 전용 코드와 매니페스트는 `src/mock/` 에 둔다.
 
+목 빌드에만 **표시 `E2EMockBuild`** 를 넣는다. 실행 스크립트가 빌드된 앱에서 읽고, 없으면 테스트하지 않는다. Debug 나 Release 에는 넣지 않는다.
+
+- **iOS:** `Info.plist` 에 `E2EMockBuild` = `$(E2E_MOCK_BUILD)` 를 넣고, 빌드 설정 `E2E_MOCK_BUILD` 는 `Mock` 구성에만 `YES` 로 둔다.
+- **Android:** `src/mock/AndroidManifest.xml` 의 `<application>` 안에 `<meta-data android:name="E2EMockBuild" android:value="true" />`.
+
 이름은 오케스트레이션 저장소의 `scripts/init.sh --set` 으로 `config.local.json` 에 저장한다.
 
 ## 1. 목 서버 주소
 
-모든 API 요청을 아래 주소로 보낸다. 실제 서버로 나가는 요청이 남으면 안 된다.
+모든 API 요청을 아래 주소로 보낸다. 실제 서버로 나가는 요청이 남으면 안 된다. 화면마다 주소를 바꾸지 말고, 공용 통신 코드 한곳에서 목 빌드일 때 모든 요청의 주소를 바꾸면 빠뜨릴 일이 적다.
 
 - **iOS:** `UserDefaults.standard.string(forKey: "MockServerURL")`. 값이 없으면 `http://localhost:18080`. 실행 스크립트가 시뮬레이터 전역 설정에 적으므로 앱 데이터를 지워도 남고, 시뮬레이터마다 다른 목 서버를 쓸 수 있다.
 - **Android:** `http://localhost:18080` 고정. 실행 스크립트가 `adb reverse` 로 이 포트를 목 서버에 잇는다.

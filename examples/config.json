@@ -3,14 +3,14 @@
     "repo": "examples/ios",
     "base_branch": "main",
     "worker_mock_port": 28081,
-    "scheme": "Example",
-    "configuration": "Debug"
+    "scheme": "Example Mock",
+    "configuration": "Mock"
   },
   "android": {
     "repo": "examples/android",
     "base_branch": "main",
     "worker_mock_port": 28082,
-    "variant": "debug"
+    "variant": "mock"
   },
   "real_servers": [],
   "worker_agent": "claude",
