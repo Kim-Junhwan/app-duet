@@ -329,7 +329,8 @@ def write_briefs(cfg, issue, mock):
                   "" if mock[o] == "need" else "이 앱의 목 빌드: %s\n\n" % mock_build.describe(cfg, o),
                   "REQUIREMENTS": re.sub(r"^## ", "### ", needs, flags=re.M),
                   "BASE_BRANCH": cfg[o]["base_branch"], "PORT": str(cfg[o]["port"]),
-                  "MOCK": '"%s"' % (ROOT / "mock-server" / "mock.sh")}
+                  "MOCK": '"%s"' % (ROOT / "mock-server" / "mock.sh"),
+                  "SERVICES": 'python3 -I "%s"' % (ROOT / "e2e" / "scripts" / "ios_services.py")}
 
         def fill(text):
             return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], text)
@@ -569,6 +570,7 @@ def test_version(t):
     if not found:
         return None
     shared = [p for d in {f.parent for f in found} | {e2e / "_common"} for p in d.glob("*.ts") if not p.name.endswith(".test.ts")]
+    shared.append(e2e / "_common" / "ios-services.json")
     h = hashlib.sha256()
     for p in sorted(found + shared):
         h.update(str(p.relative_to(e2e)).encode() + b"\0" + p.read_bytes() + b"\0")

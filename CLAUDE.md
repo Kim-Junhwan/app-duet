@@ -77,6 +77,7 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 ## e2e
 
 - 도구는 Mobilewright. 버전은 `package-lock.json`으로 고정한다.
+- 테스트는 `writing-e2e-tests` 스킬의 순서로 쓴다. 워커를 시작하기 전에 목 응답과 함께 갖춘다.
 - task 하나는 테스트 파일 하나이고 **두 OS가 같은 파일을 실행한다**. OS 분기는 조작에만 쓰고 `expect`는 넣지 않는다.
 - 요소는 testID(accessibilityIdentifier / testTag) → 화면 글자 → 좌표 순으로 고른다. testID 는 `specs/app/screens.md` 에 있는 것만 쓴다.
 - 화면을 옮긴 뒤에는 `<화면>:screen` 이 보이는지 먼저 확인한다.
@@ -85,6 +86,8 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 - 종료 코드는 0 통과, 1 테스트 실패, 2 환경 오류다. 2 는 앱 판정이 아니다. 결과는 `reports/runs/<시각>-<os>/summary.md` 부터 본다.
 - 실패 원인은 같은 폴더의 `timeline.log`(테스트 단계, 앱 로그, 통신, 크래시를 시간순으로 합친 것)에서 본다. Android 는 응답 없음(ANR)도 모은다.
 - 전제는 `launch({ '<시나리오>': '<상태>' })` 로 만든다. 코드로 확인할 수 없는 기대 결과는 `manual('…')` 로 남기고 스크린샷을 보고 판정한다.
+- 전용 시뮬레이터(`E2E …`, `Worker iOS`)는 메모리를 줄이려고 iOS 백그라운드 서비스를 모두 끈다. 필요한 것은 테스트에 `test.use({ services: ['push'] })` 로 적으면 그 테스트 동안 켜진다. 이름은 `e2e/_common/ios-services.json` 에 있다. 다른 시뮬레이터의 서비스는 바꾸지 않는다.
+- 테스트에 적은 목 서버 상태와 서비스 이름은 빌드하기 전에 검사한다. 없는 이름이면 환경 오류(2)로 멈춘다.
 - 앱이 갖춰야 할 조건(목 서버 주소, 식별자, 로그인 우회)은 `docs/app-requirements.md` 다.
 - 판정은 `task.sh verify` 의 결과로 한다. 통과는 리더가 직접 적을 수 없다(관찰만 하는 task 제외). 빌드 성공, 워커 보고, mobile-mcp로 눌러 본 것은 판정이 아니다.
 - 테스트 결함으로 실패하면 테스트를 고치고 두 OS 모두 다시 실행한다.
@@ -113,7 +116,7 @@ iOS·Android에 같은 기능을 함께 개발하기 위한 오케스트레이�
 | `docs/` | 앱이 갖춰야 할 조건 |
 | `reports/` | 검증 보고서, 스크린샷 |
 | `.beads/` | task 순서·상태 DB(beads). 컴퓨터마다 따로이며 git 제외. `task.sh sync` 가 만든다 |
-| `.claude/skills/` | 리더용 스킬: 사양과 화면 식별자, task 정의, task 추적·판정, 목 서버 |
+| `.claude/skills/` | 리더용 스킬: 사양과 화면 식별자, task 정의, e2e 테스트 작성, task 추적·판정, 목 서버 |
 
 ## 커밋
 

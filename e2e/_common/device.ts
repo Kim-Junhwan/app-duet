@@ -2,9 +2,12 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 export type Os = 'ios' | 'android';
+/** 이름과 실제 서비스는 ios-services.json 에 있다. */
+export type IosService = keyof typeof import('./ios-services.json', { with: { type: 'json' } })['features'];
 
 /** 목 빌드가 시작할 때 이 파일이 있으면 지우고 로그인된 상태로 시작한다(docs/app-requirements.md). */
 const LOGIN_MARKER = 'e2e-login';
@@ -14,6 +17,22 @@ const simctl = (...args: string[]) => run('xcrun', 'simctl', ...args);
 // mobilecli 는 에뮬레이터를 AVD 이름으로, adb 는 시리얼로 부른다.
 const adb = (...args: string[]) => run('adb', '-s', process.env.ANDROID_SERIAL!, ...args);
 const list = (dir: string) => readdir(dir).catch(() => [] as string[]);
+
+const SERVICES = fileURLToPath(new URL('../scripts/ios_services.py', import.meta.url));
+const iosServices = (...args: string[]) =>
+  run('python3', '-I', SERVICES, ...args).catch((e) => {
+    // report.py 가 이 문구를 보고 앱 실패가 아니라 환경 오류로 적는다
+    throw new Error(`iOS 서비스 준비 실패: ${String(e.stderr || e.message).trim()}`);
+  });
+
+/** 재부팅 없이 켜고, 꺼져 있다가 새로 켠 것만 돌려준다. */
+export async function enableServices(udid: string, names: IosService[]): Promise<string[]> {
+  return JSON.parse(await iosServices('on', udid, ...names));
+}
+
+export async function disableServices(udid: string, labels: string[]): Promise<void> {
+  if (labels.length) await iosServices('off', udid, ...labels);
+}
 
 /** 앱이 떠 있는지. 테스트가 끄지 않았는데 꺼졌으면 크래시다. */
 export async function isRunning(os: Os, udid: string, app: string): Promise<boolean> {
@@ -64,6 +83,8 @@ async function prepareIos(udid: string, app: string, login: boolean): Promise<vo
     }
   }));
   await simctl('privacy', udid, 'grant', 'all', app);
+  // iOS 27.3 에서는 all 이 아래 권한을 허용하지 않아 하나씩 다시 허용한다
+  for (const p of ['calendar', 'contacts', 'photos', 'reminders']) await simctl('privacy', udid, 'grant', p, app).catch(() => '');
   if (login) {
     await mkdir(join(data, 'Documents'), { recursive: true });
     await writeFile(join(data, 'Documents', LOGIN_MARKER), '');

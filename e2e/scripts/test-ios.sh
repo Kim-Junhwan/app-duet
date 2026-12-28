@@ -13,6 +13,7 @@
 #   --app-dir <폴더>   빌드할 앱 폴더(워커 worktree). 기본은 config.local.json 의 ios.repo
 #   --no-build        빌드와 설치를 건너뛴다. 기본은 매번 빌드해 지금 코드로 판정한다
 #   --device <udid> 쓸 시뮬레이터. 기본은 전용 시뮬레이터 "E2E <기기>"(없으면 만든다)
+#   --all-services   iOS 서비스를 모두 켜고 돌린다. 꺼진 서비스 때문에 실패했는지 볼 때 쓴다
 #   --retry <횟수>     실패한 테스트를 다시 돌리는 횟수(기본 0)
 #   --mock-port <포트> 목 서버 포트. 기본은 빈 포트에 새로 띄우고 끝나면 내린다
 #   --wait <초>        기기를 다른 실행이 쓸 때 기다리는 최대 시간(기본 1800, 0 이면 바로 멈춤)
@@ -36,6 +37,17 @@ print(next((d["udid"] for v in json.load(sys.stdin)["devices"].values() for d in
 
 boot() {
   xcrun simctl bootstatus "$DEVICE_ID" -b >"$RUN_DIR/boot.log" 2>&1 || fail "시뮬레이터를 켜지 못했습니다(${RUN_DIR#"$ROOT"/}/boot.log)."
+}
+
+# 전용 시뮬레이터의 백그라운드 서비스를 꺼 메모리를 줄인다. --device 로 준 시뮬레이터는 바꾸지 않는다.
+# 테스트에 필요한 것은 _common/fixtures.ts 가 테스트마다 켠다. 부팅할 때부터 켜야 하는 것(BOOT_SERVICES)만 여기서 켜 둔다.
+set_services() {
+  local arg=(${BOOT_SERVICES[@]+"${BOOT_SERVICES[@]}"}) out
+  [[ $ALL_SERVICES == 0 ]] || arg=(--all)
+  if out="$(python3 -I "$E2E_DIR/scripts/ios_services.py" prepare "$DEVICE_ID" ${arg[@]+"${arg[@]}"} 2>&1)"; then
+    log "$(tail -n 1 <<<"$out")"
+    [[ $ALL_SERVICES == 1 ]] || SERVICES_OFF=1
+  else fail "$out"; fi
 }
 
 # 앱이 볼 목 서버 주소. 시뮬레이터 전역 설정이라 앱 데이터를 지워도 남는다.
@@ -83,6 +95,8 @@ else
 fi
 lock_device "$DEVICE_ID"
 boot
+if [[ -z "$DEVICE" ]]; then set_services
+elif [[ $ALL_SERVICES == 1 ]]; then fail "--all-services 는 전용 시뮬레이터에서만 씁니다(--device 와 함께 쓸 수 없습니다)."; fi
 if [[ $BUILD == 1 ]]; then build_and_install
 else
   installed="$(xcrun simctl get_app_container "$DEVICE_ID" "$APP_ID" app 2>/dev/null)" || fail "$APP_ID 가 설치돼 있지 않습니다. --no-build 를 빼세요."

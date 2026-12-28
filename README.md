@@ -127,6 +127,7 @@ e2e/scripts/test-ios.sh T1                       # task 하나
 e2e/scripts/test-android.sh <요청>                # 요청 전체
 e2e/scripts/test-ios.sh last-failed              # 지난번에 실패한 것
 e2e/scripts/test-ios.sh T1 --app-dir <앱 폴더>    # 다른 폴더의 앱
+e2e/scripts/test-ios.sh T1 --all-services        # iOS 서비스를 모두 켜고
 ```
 
 | 종료 코드 | 뜻 |
@@ -142,7 +143,7 @@ e2e/scripts/test-ios.sh T1 --app-dir <앱 폴더>    # 다른 폴더의 앱
 | 경로 | 내용 |
 |---|---|
 | `CLAUDE.md` | 리더의 역할과 규칙 |
-| `.claude/skills/` | 리더의 작업 방법: 사양 작성, task 나누기, 진행과 판정, 목 서버 |
+| `.claude/skills/` | 리더의 작업 방법: 사양 작성, task 나누기, 테스트 작성, 진행과 판정, 목 서버 |
 | `agents/` | 워커에게 보내는 지시서의 원본 |
 | `specs/` | 기능 사양과 화면 식별자(`specs/app/screens.md`) |
 | `scenarios/` | 요청별 task 정의 |
@@ -157,6 +158,7 @@ e2e/scripts/test-ios.sh T1 --app-dir <앱 폴더>    # 다른 폴더의 앱
 ## 알아 둘 점
 
 - 시뮬레이터와 에뮬레이터에서만 테스트합니다. 실제 기기는 지원하지 않습니다.
+- 메모리를 줄이려고 전용 시뮬레이터(`E2E …`, `Worker iOS`)의 백그라운드 서비스(Siri, 위젯, iCloud 등)를 끕니다. 푸시나 사진처럼 필요한 것은 테스트에 `test.use({ services: ['push'] })` 로 적으면 켜집니다. 다른 시뮬레이터는 바꾸지 않습니다. iOS 18.5 이상이 필요합니다.
 - OS 마다 기기 한 대에서 차례로 실행합니다. 여러 대로 나눠 돌리는 기능은 없습니다.
 - 실제 서버 연결은 짧은 간격으로 확인하므로 아주 짧은 연결은 놓칠 수 있습니다. "외부 연결: 없음"이 완전한 보장은 아닙니다.
 - task 상태(beads)는 컴퓨터마다 따로 있고 git 에 올라가지 않습니다. 다른 사람과 진행 상태를 공유하지 않습니다.
@@ -164,3 +166,5 @@ e2e/scripts/test-ios.sh T1 --app-dir <앱 폴더>    # 다른 폴더의 앱
 ## 라이선스
 
 [MIT](LICENSE)
+
+끌 iOS 서비스 목록과 방식은 [simslim](https://github.com/MobAI-App/simslim)(MIT, copyright Interlap)에서 가져왔습니다.

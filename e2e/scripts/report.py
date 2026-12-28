@@ -9,8 +9,8 @@ import re
 import sys
 from pathlib import Path
 
-# 앱이 아니라 기기 조작 도구와의 통신이 끊긴 오류. 앱 실패로 기록하지 않는다
-TOOL_ERROR = re.compile(r"^(RpcError|Error: WebSocket|Error: HTTP \d{3}: )|WebSocket connection closed")
+# 앱이 아니라 기기 조작 도구, 목 서버, iOS 서비스 준비에서 난 오류. 앱 실패로 기록하지 않는다
+TOOL_ERROR = re.compile(r"^(RpcError|Error: WebSocket|Error: HTTP \d{3}: |Error: iOS 서비스 준비 실패|Error: 목 서버 )|WebSocket connection closed")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -109,6 +109,8 @@ def main():
             for line in tries[-1]["tail"]:
                 print("      " + line)
         for a in t.get("annotations", []):
+            if a["type"] == "ios-services":
+                print("    켠 iOS 서비스: " + a["description"])
             if a["type"] == "manual":
                 print("    눈으로 확인: " + a["description"])
                 check.append("눈으로 확인: " + a["description"])
@@ -116,7 +118,7 @@ def main():
     for e in data.get("errors", []):
         print("실행 오류: " + " / ".join(first_lines(e, 3)))
     if broken:
-        print("환경 오류는 기기 조작 도구와의 통신 문제입니다. 앱 판정으로 기록하지 말고 다시 실행하세요.")
+        print("환경 오류는 앱이 아니라 기기 조작 도구, 목 서버, iOS 서비스 준비의 문제입니다. 앱 판정으로 기록하지 말고 다시 실행하세요.")
     # 진짜 실패가 하나라도 있으면 실패로 끝낸다
     if not found or data.get("errors") or (broken and len(broken) == count["unexpected"]):
         sys.exit(2)

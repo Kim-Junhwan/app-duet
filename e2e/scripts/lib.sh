@@ -16,7 +16,7 @@ LOG_PID=""
 NET_PID=""
 RUN_DIR=""
 # 사용자가 주는 값은 옵션으로만 받는다. 셸에 남은 같은 이름의 환경변수가 조용히 적용되지 않게 비운다
-APP_DIR="" DEVICE="" MOCK_PORT="" BUILD=1 WINDOW=1 WAIT=1800
+APP_DIR="" DEVICE="" MOCK_PORT="" BUILD=1 WINDOW=1 WAIT=1800 ALL_SERVICES=0 SERVICES_OFF=0 BOOT_SERVICES=()
 export RETRY=0
 unset MOCK_ROOT ANDROID_SERIAL
 
@@ -119,6 +119,7 @@ parse_args() {
       -h|--help) usage; exit 0 ;;
       --no-build) BUILD=0; continue ;;
       --no-window) [[ "$PLATFORM" == android ]] || fail "--no-window 는 Android 에서만 씁니다."; WINDOW=0; continue ;;
+      --all-services) [[ "$PLATFORM" == ios ]] || fail "--all-services 는 iOS 에서만 씁니다."; ALL_SERVICES=1; continue ;;
       --app-dir|--device|--mock-port|--retry|--wait) ;;
       -*) fail "모르는 옵션입니다: $opt (--help)" ;;
       *) TARGET_ARGS+=("$opt"); continue ;;
@@ -165,6 +166,16 @@ e2e_begin() {
   trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
+  check_tests
+}
+
+# 테스트에 적은 목 서버 상태와 iOS 서비스 이름이 있는지 빌드하기 전에 본다
+check_tests() {
+  local out line
+  out="$(node "$E2E_DIR/scripts/check-tests.mjs" "${MOCK_ROOT:-$ROOT/mock-server/wiremock}" "${TESTS[@]}" 2>&1)" || fail "$out"
+  while IFS= read -r line; do
+    case "$line" in "") ;; "boot: "*) BOOT_SERVICES+=("${line#boot: }") ;; *) warn "$line" ;; esac
+  done <<<"$out"
 }
 
 on_exit() {
@@ -202,6 +213,7 @@ write_meta() {
     echo "앱 코드: $(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || echo '커밋 없음')$([[ -z "$(git -C "$APP_DIR" status --porcelain -- . 2>/dev/null)" ]] || echo ' + 커밋 안 된 변경')"
     echo "빌드: $([[ $BUILD == 0 ]] && echo '하지 않음(--no-build). 앱 코드와 다를 수 있음' || echo '이번 실행에서 빌드')"
     echo "기기: $1"
+    [[ "$PLATFORM" != ios ]] || echo "iOS 서비스: $([[ $SERVICES_OFF == 1 ]] && echo '기본 끔. 테스트의 services 에 적은 것만 켬' || echo '모두 켬')"
     echo "도구: Mobilewright $(node -p 'require(process.argv[1]).version' "$E2E_DIR/node_modules/mobilewright/package.json"), Node $(node -v)"
   } >"$RUN_DIR/meta.txt"
 }
@@ -265,6 +277,7 @@ run_and_finish() {
     report summary "$RUN_DIR/report.json" 2>&1 || code=2   # 테스트가 돌지 못했거나 기기 통신 오류
     echo
     echo "$traffic"
+    [[ $code != 1 || $SERVICES_OFF == 0 ]] || echo "꺼진 iOS 서비스: 푸시, 사진, 연락처처럼 시스템 기능을 쓰는 화면이면 테스트의 services 에 적었는지 확인하세요. --all-services 로 다시 돌려 통과하면 앱 문제가 아닙니다."
     [[ ! -f "$RUN_DIR/timeline.log" ]] || echo "시간순 기록: timeline.log (앱 로그만 app.log, 통신 본문 network.log)"
   } >"$RUN_DIR/summary.md"
   if [[ $code == 2 ]]; then tail -n 15 "$RUN_DIR/console.log" >>"$RUN_DIR/summary.md"; fi

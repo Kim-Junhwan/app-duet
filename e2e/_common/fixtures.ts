@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test as base, expect } from '@mobilewright/test';
 import { afterLaunch } from './app.js';
-import { isRunning, prepareApp, type Os } from './device.js';
+import { disableServices, enableServices, isRunning, prepareApp, type IosService, type Os } from './device.js';
 import { WireMock, type RequestQuery } from './wiremock.js';
 
 const APP_ID = process.env.APP_ID!;
@@ -16,6 +16,9 @@ export type LaunchOptions = {
 };
 
 type Fixtures = {
+  /** 이 테스트에 필요한 iOS 서비스. 기본은 모두 꺼져 있다. 파일이나 describe 맨 위에 쓴다: test.use({ services: ['push'] }). Android 는 무시한다. */
+  services: IosService[];
+  iosServices: void;
   os: Os;
   mock: WireMock;
   /** 전제를 만든다: 목 시나리오 상태를 맞추고 앱을 새로 띄운다. 예: launch({ 'a-list': 'empty' }) */
@@ -30,6 +33,20 @@ type Fixtures = {
 
 export const test = base.extend<Fixtures>({
   os: async ({}, use) => use(process.env.PLATFORM as Os),
+
+  services: [[], { option: true }],
+
+  iosServices: [
+    async ({ os, services }, use, testInfo) => {
+      if (os !== 'ios' || !services.length) return use();
+      const udid = process.env.DEVICE_ID!;
+      const started = await enableServices(udid, services);
+      testInfo.annotations.push({ type: 'ios-services', description: services.join(', ') });
+      await use();
+      await disableServices(udid, started);
+    },
+    { auto: true },
+  ],
 
   mock: [
     async ({}, use) => {
